@@ -49,6 +49,26 @@ jobs:
           node --version
           node --test "plugin/test/*.test.js"
 
+  # One-off: find the oldest Rust that builds the workspace. indd-utils uses
+  # let-chains (Rust 1.88), so the declared 1.85 is too old. Replaced by a
+  # single job at the version found.
+  msrv-probe:
+    name: msrv probe (${{ matrix.rust }})
+    strategy:
+      fail-fast: false
+      matrix:
+        rust: ["1.88", "1.89", "1.90", "1.91", "1.92", "1.93", "1.94", "1.95", "1.96", "1.97", "1.98"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Rust ${{ matrix.rust }}
+        run: rustup toolchain install ${{ matrix.rust }} --profile minimal --no-self-update
+      - name: Check
+        run: cargo +${{ matrix.rust }} check --workspace --all-targets --locked
+
   macos:
     name: macos (${{ matrix.runner }})
     strategy:
