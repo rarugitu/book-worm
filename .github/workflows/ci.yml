@@ -1,0 +1,67 @@
+# Builds and tests everything on each push to main or dev and on each
+# pull request. The `ci` job is the status check main's ruleset requires;
+# `macos` adds the Mac-only parts (the Swift agent) and runs the Rust
+# tests on the platform BookWorm ships on.
+
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  ci:
+    name: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # v6.0.3 and later check out SHA-256 repositories.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: |
+          rustup component add rustfmt clippy
+          rustc --version
+          cargo clippy --version
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Text-diff quality suite (spike S4)
+        run: cargo run --locked --quiet -p bookworm-cli -- check-diff --synthetic
+      - name: Plugin tests
+        run: |
+          node --version
+          node --test "plugin/test/*.test.js"
+
+  macos:
+    name: macos
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Rust tests
+        run: cargo test --workspace --locked
+      - name: Agent build
+        run: |
+          swift --version
+          swift build --package-path agent
+      - name: Agent tests
+        run: swift test --package-path agent
