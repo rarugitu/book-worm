@@ -5,6 +5,7 @@
 mod check;
 mod load;
 mod s4;
+mod scan;
 
 use std::fs;
 use std::io::Write;
@@ -94,6 +95,19 @@ enum Command {
         /// Also write the full results as JSON to this file.
         #[arg(long, value_name = "FILE")]
         json: Option<PathBuf>,
+    },
+    /// List the InDesign files a project in this folder would track, with
+    /// their kind and size, then the files and folders skipped and why.
+    Scan {
+        folder: PathBuf,
+        /// Leave out files and folders matching this glob, ignoring case;
+        /// repeat for more. Without a "/" it matches names at any depth, as
+        /// "Old" or "*.indt"; with one, paths from the folder, as "Old/**".
+        #[arg(long, value_name = "GLOB")]
+        exclude: Vec<String>,
+        /// Print JSON instead.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -196,6 +210,7 @@ fn main() -> Result<()> {
                 write_output(&target, &serde_json::to_string_pretty(&results)?)?;
             }
         }
+        Command::Scan { folder, exclude, json } => scan::run(&folder, exclude, json)?,
     }
     Ok(())
 }
