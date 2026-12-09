@@ -2,7 +2,7 @@
 
 Version history and text diffs for Adobe InDesign books.
 
-**Status:** Draft 0.8 · **Date:** 2026-12-09 · **Covers:** v1, v2, v3 · **Evidence:** [research.md](research.md)
+**Status:** Draft 0.9 · **Date:** 2026-12-09 · **Covers:** v1, v2, v3 · **Evidence:** [research.md](research.md)
 
 ## Contents
 
@@ -649,6 +649,7 @@ The agent never holds IAM tokens, and an authorization code works only once, so 
 | Core, converter, CLI | Rust: indd-utils, libgit2 (git2-rs), FastCDC, ICU4X, quick-xml |
 | Plugin | JavaScript UXP plugin, packaged as an unsigned `.ccx` |
 | Agent signing | `codesign` with BookWorm's self-signed code-signing certificate; no notarization |
+| Identifiers | `dev.pieszy.bookworm`: the agent's bundle ID, the plugin's ID and the Keychain service; `dev.pieszy.bookworm.agent` labels the launch agent |
 | v2 server | Rust (axum) reusing the core; Postgres; Docker Compose |
 | v2 web app | TypeScript single-page app |
 

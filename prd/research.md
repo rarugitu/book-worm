@@ -43,6 +43,7 @@ Requirements Q&A, 2026-12-09.
 | 24 | Comments inside InDesign | Later, after v3 |
 | 25 | Book languages | Polish and English |
 | 26 | Plugin–agent link (follow-up) | WebSocket on `127.0.0.1`, with plain HTTP on the same port as a fallback |
+| 27 | App identifier (preparing to code) | `dev.pieszy.bookworm` for the agent's bundle ID, the UXP plugin ID, the Keychain service and the launch agent |
 
 Defaults offered during the Q&A and not contested: restore as a copy; linked images tracked by reference only, not stored; v1 diffs as local HTML + JSON; v2 comments only in the web app; linear history.
 
