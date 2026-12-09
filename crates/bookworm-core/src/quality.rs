@@ -6,13 +6,17 @@
 //! and from the changed runs of modified paragraphs; moved, split and
 //! joined paragraphs change no words. Punctuation is not counted: S4
 //! checks punctuation edits separately.
+//!
+//! An annotation can also give the sentences inserted, deleted and
+//! modified (DF-7) and the number of punctuation changes (DF-13). These
+//! must match exactly.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::diff::{Change, DocumentDiff, Segment};
+use crate::diff::{Change, ChangeClass, DocumentDiff, Segment, Summary};
 
 /// Words inserted and deleted, with how often each occurs.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -90,9 +94,53 @@ pub struct Annotation {
     pub moved: usize,
     pub split: usize,
     pub joined: usize,
+    /// Sentences inserted, deleted and modified, when annotated.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sentences: Option<SentenceCounts>,
+    /// How many changes are punctuation changes, when annotated.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub punctuation_changes: Option<usize>,
     /// Free text for people: what the edit was.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub note: String,
+}
+
+/// Sentences inserted, deleted and modified (DF-7).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SentenceCounts {
+    pub inserted: usize,
+    pub deleted: usize,
+    pub modified: usize,
+}
+
+impl SentenceCounts {
+    pub fn new(inserted: usize, deleted: usize, modified: usize) -> Self {
+        Self {
+            inserted,
+            deleted,
+            modified,
+        }
+    }
+}
+
+impl From<&Summary> for SentenceCounts {
+    fn from(summary: &Summary) -> Self {
+        Self::new(
+            summary.sentences_inserted,
+            summary.sentences_deleted,
+            summary.sentences_modified,
+        )
+    }
+}
+
+/// How many of a diff's changes are punctuation changes (DF-13).
+pub fn punctuation_changes(diff: &DocumentDiff) -> usize {
+    diff.stories
+        .iter()
+        .flat_map(|s| &s.changes)
+        .filter(|c| c.class() == ChangeClass::Punctuation)
+        .count()
 }
 
 impl Annotation {
@@ -188,6 +236,17 @@ mod tests {
             serde_json::from_str(r#"{"inserted": ["kręta"], "deleted": ["niemal"], "moved": 1, "note": "x"}"#).unwrap();
         assert_eq!(a.words().total(), 2);
         assert_eq!(a.moved, 1);
+        assert_eq!((a.sentences, a.punctuation_changes), (None, None));
         assert!(serde_json::from_str::<Annotation>(r#"{"inserts": []}"#).is_err());
+    }
+
+    #[test]
+    fn annotation_can_give_sentences_and_punctuation_changes() {
+        let a: Annotation =
+            serde_json::from_str(r#"{"sentences": {"inserted": 1, "modified": 2}, "punctuation_changes": 0}"#).unwrap();
+        assert_eq!(a.sentences, Some(SentenceCounts::new(1, 0, 2)));
+        assert_eq!(a.punctuation_changes, Some(0));
+        let written = serde_json::to_string(&Annotation::default()).unwrap();
+        assert!(!written.contains("sentences") && !written.contains("punctuation_changes"));
     }
 }

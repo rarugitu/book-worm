@@ -8,8 +8,13 @@
 //! 4. Modified paragraphs get a word-level Myers diff on UAX #29 tokens.
 //!    Short unchanged stretches between two changes are folded into one
 //!    change, so a rewritten phrase reads as one deletion and one insertion.
+//!    The same diff over whole sentences counts the sentences inserted,
+//!    deleted and modified.
 //! 5. A deleted paragraph whose exact text was inserted elsewhere is a move.
+//! 6. Each change is classed as wording or punctuation, and each story and
+//!    the whole diff get counts of paragraphs, words and sentences.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -17,7 +22,7 @@ use serde::Serialize;
 use similar::{Algorithm, DiffOp, capture_diff_slices};
 
 use crate::model::{Extractor, Paragraph, ParagraphKind, Story, TextModel};
-use crate::normalize::{is_punctuation, is_word, tokens, without_punctuation, word_count};
+use crate::normalize::{is_punctuation, is_word, sentence_count, sentences, tokens, without_punctuation, word_count};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DiffOptions {
@@ -61,6 +66,12 @@ impl DocumentDiff {
     }
 }
 
+/// Counts of a diff's changes (DF-7), for the whole diff or one story.
+///
+/// Moved, split and joined paragraphs keep their text, so they count no
+/// words and no sentences. Inserted and deleted paragraphs count all of
+/// theirs. Modified paragraphs count the words and sentences their own
+/// diff finds: see [`Change::Modified`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct Summary {
     pub stories_changed: usize,
@@ -74,6 +85,32 @@ pub struct Summary {
     pub paragraphs_joined: usize,
     pub words_inserted: usize,
     pub words_deleted: usize,
+    pub sentences_inserted: usize,
+    pub sentences_deleted: usize,
+    pub sentences_modified: usize,
+}
+
+impl std::ops::Add for Summary {
+    type Output = Summary;
+
+    fn add(self, other: Summary) -> Summary {
+        Summary {
+            stories_changed: self.stories_changed + other.stories_changed,
+            stories_added: self.stories_added + other.stories_added,
+            stories_removed: self.stories_removed + other.stories_removed,
+            paragraphs_inserted: self.paragraphs_inserted + other.paragraphs_inserted,
+            paragraphs_deleted: self.paragraphs_deleted + other.paragraphs_deleted,
+            paragraphs_modified: self.paragraphs_modified + other.paragraphs_modified,
+            paragraphs_moved: self.paragraphs_moved + other.paragraphs_moved,
+            paragraphs_split: self.paragraphs_split + other.paragraphs_split,
+            paragraphs_joined: self.paragraphs_joined + other.paragraphs_joined,
+            words_inserted: self.words_inserted + other.words_inserted,
+            words_deleted: self.words_deleted + other.words_deleted,
+            sentences_inserted: self.sentences_inserted + other.sentences_inserted,
+            sentences_deleted: self.sentences_deleted + other.sentences_deleted,
+            sentences_modified: self.sentences_modified + other.sentences_modified,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -96,6 +133,9 @@ pub struct StoryDiff {
     pub excerpt: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_page: Option<String>,
+    /// This story's counts. Its `stories_*` counts hold its own status.
+    /// The diff's summary is the sum of its stories' summaries.
+    pub summary: Summary,
     pub changes: Vec<Change>,
 }
 
@@ -133,6 +173,38 @@ pub struct Location {
     pub place: Place,
 }
 
+/// What a change is about (DF-13).
+///
+/// DF-13 also names a whitespace class, which cannot occur yet: canonical
+/// text makes every run of whitespace one space (plan decision 3), so a
+/// change in the kind or amount of spacing never reaches the diff. A space
+/// added or removed next to a punctuation mark ("kota ." to "kota.") still
+/// does; it changes no word, so it counts as punctuation. Add the class
+/// when canonical text keeps spacing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeClass {
+    /// Words inserted, deleted or replaced, and paragraphs moved, split or
+    /// joined: everything that is not punctuation alone.
+    Wording,
+    /// Punctuation marks or symbols, and the spaces next to them, with no
+    /// word inserted or deleted. [`DiffOptions::ignore_punctuation`] hides
+    /// these changes.
+    Punctuation,
+}
+
+impl ChangeClass {
+    /// The class of a paragraph inserted, deleted, split or joined whole:
+    /// punctuation when its texts hold no word at all, such as "* * *".
+    fn of_texts<'a>(texts: impl IntoIterator<Item = &'a str>) -> Self {
+        if texts.into_iter().all(|text| word_count(text) == 0) {
+            ChangeClass::Punctuation
+        } else {
+            ChangeClass::Wording
+        }
+    }
+}
+
 /// One changed paragraph. Indexes count the story's paragraphs from 0:
 /// `paragraph` in the new version, `old_paragraph` in the old one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -146,6 +218,7 @@ pub enum Change {
         page: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         moved_from: Option<Location>,
+        class: ChangeClass,
     },
     Deleted {
         old_paragraph: usize,
@@ -155,7 +228,17 @@ pub enum Change {
         page: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         moved_to: Option<Location>,
+        class: ChangeClass,
     },
+    /// A paragraph whose text changed.
+    ///
+    /// Its sentences are counted by diffing the two versions sentence by
+    /// sentence, as words are diffed: a run of changed sentences, `d` old
+    /// and `i` new, pairs them in order into `min(d, i)` modified
+    /// sentences, and the rest count as deleted or inserted. With
+    /// punctuation ignored, sentences are compared without it.
+    ///
+    /// It is a punctuation change when it inserts and deletes no word.
     Modified {
         old_paragraph: usize,
         paragraph: usize,
@@ -166,6 +249,10 @@ pub enum Change {
         segments: Vec<Segment>,
         words_inserted: usize,
         words_deleted: usize,
+        sentences_inserted: usize,
+        sentences_deleted: usize,
+        sentences_modified: usize,
+        class: ChangeClass,
     },
     /// One paragraph broken into several; the text is unchanged.
     Split {
@@ -178,6 +265,7 @@ pub enum Change {
         texts: Vec<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         page: Option<String>,
+        class: ChangeClass,
     },
     /// Several paragraphs joined into one; the text is unchanged.
     Joined {
@@ -189,7 +277,21 @@ pub enum Change {
         texts: Vec<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         page: Option<String>,
+        class: ChangeClass,
     },
+}
+
+impl Change {
+    /// The change's class (DF-13).
+    pub fn class(&self) -> ChangeClass {
+        match self {
+            Change::Inserted { class, .. }
+            | Change::Deleted { class, .. }
+            | Change::Modified { class, .. }
+            | Change::Split { class, .. }
+            | Change::Joined { class, .. } => *class,
+        }
+    }
 }
 
 /// A run of text in a modified paragraph. Concatenating the `Equal` and
@@ -227,6 +329,7 @@ pub fn diff_models(old: &TextModel, new: &TextModel, options: DiffOptions) -> Do
                         status: StoryStatus::Changed,
                         excerpt: excerpt(new_story),
                         first_page: new_story.first_page.clone(),
+                        summary: Summary::default(),
                         changes,
                     });
                 }
@@ -247,6 +350,7 @@ pub fn diff_models(old: &TextModel, new: &TextModel, options: DiffOptions) -> Do
                         status: StoryStatus::Added,
                         excerpt: excerpt(new_story),
                         first_page: new_story.first_page.clone(),
+                        summary: Summary::default(),
                         changes,
                     });
                 }
@@ -272,13 +376,21 @@ pub fn diff_models(old: &TextModel, new: &TextModel, options: DiffOptions) -> Do
                 status: StoryStatus::Removed,
                 excerpt: excerpt(old_story),
                 first_page: old_story.first_page.clone(),
+                summary: Summary::default(),
                 changes,
             });
         }
     }
 
     detect_moves(&mut stories);
-    let summary = summarize(&stories);
+    // Counted after moves are found: a moved paragraph counts as a move,
+    // not as an insertion and a deletion.
+    for story in &mut stories {
+        story.summary = summarize(story);
+    }
+    let summary = stories
+        .iter()
+        .fold(Summary::default(), |total, story| total + story.summary);
     DocumentDiff {
         old_extractor: old.extractor.clone(),
         new_extractor: new.extractor.clone(),
@@ -299,6 +411,7 @@ fn inserted(index: usize, p: &Paragraph, place: Place) -> Change {
         text: p.text.clone(),
         page: p.page.clone(),
         moved_from: None,
+        class: ChangeClass::of_texts([p.text.as_str()]),
     }
 }
 
@@ -309,6 +422,7 @@ fn deleted(index: usize, p: &Paragraph, place: Place) -> Change {
         text: p.text.clone(),
         page: p.page.clone(),
         moved_to: None,
+        class: ChangeClass::of_texts([p.text.as_str()]),
     }
 }
 
@@ -519,9 +633,11 @@ impl Block<'_> {
 
     fn emit_split(&self, pi: usize, window: Range<usize>, changes: &mut Vec<Change>) {
         let indexes: Vec<usize> = window.map(|k| self.new_start + k).collect();
+        let texts: Vec<String> = indexes.iter().map(|&j| self.new[j].text.clone()).collect();
         changes.push(Change::Split {
             old_paragraph: self.old_start + pi,
-            texts: indexes.iter().map(|&j| self.new[j].text.clone()).collect(),
+            class: ChangeClass::of_texts(texts.iter().map(String::as_str)),
+            texts,
             page: self.new[indexes[0]].page.clone(),
             place: self.new_places[indexes[0]],
             paragraphs: indexes,
@@ -530,9 +646,11 @@ impl Block<'_> {
 
     fn emit_joined(&self, window: Range<usize>, pj: usize, changes: &mut Vec<Change>) {
         let indexes: Vec<usize> = window.map(|k| self.old_start + k).collect();
+        let texts: Vec<String> = indexes.iter().map(|&i| self.old[i].text.clone()).collect();
         let j = self.new_start + pj;
         changes.push(Change::Joined {
-            texts: indexes.iter().map(|&i| self.old[i].text.clone()).collect(),
+            class: ChangeClass::of_texts(texts.iter().map(String::as_str)),
+            texts,
             old_paragraphs: indexes,
             paragraph: j,
             place: self.new_places[j],
@@ -602,8 +720,15 @@ impl Block<'_> {
 
     fn emit_modified(&self, pi: usize, pj: usize, options: DiffOptions, changes: &mut Vec<Change>) {
         let (i, j) = (self.old_start + pi, self.new_start + pj);
-        let Some(words) = word_diff(&self.old[i].text, &self.new[j].text, options) else {
+        let (old, new) = (&self.old[i].text, &self.new[j].text);
+        let Some(words) = word_diff(old, new, options) else {
             return;
+        };
+        let sentences = sentence_diff(old, new, options);
+        let class = if words.inserted + words.deleted == 0 {
+            ChangeClass::Punctuation
+        } else {
+            ChangeClass::Wording
         };
         changes.push(Change::Modified {
             old_paragraph: i,
@@ -613,6 +738,10 @@ impl Block<'_> {
             segments: words.segments,
             words_inserted: words.inserted,
             words_deleted: words.deleted,
+            sentences_inserted: sentences.inserted,
+            sentences_deleted: sentences.deleted,
+            sentences_modified: sentences.modified,
+            class,
         });
     }
 }
@@ -787,6 +916,12 @@ fn word_diff(old: &str, new: &str, options: DiffOptions) -> Option<WordDiff> {
     if !parts.iter().any(|p| matches!(p, Part::Changed { .. })) {
         return None;
     }
+    // With punctuation ignored, units are words and spaces. If no word
+    // changed, only a space next to a dropped mark did ("Ala,ma" against
+    // "Ala, ma"): a punctuation change, which the option hides.
+    if options.ignore_punctuation && result.inserted + result.deleted == 0 {
+        return None;
+    }
 
     for part in absorb_short_equalities(parts) {
         match part {
@@ -849,6 +984,60 @@ fn absorb_short_equalities(mut parts: Vec<Part>) -> Vec<Part> {
 }
 
 // ---------------------------------------------------------------------------
+// Sentences
+
+/// Sentences inserted, deleted and modified in one modified paragraph.
+#[derive(Default)]
+struct SentenceDiff {
+    inserted: usize,
+    deleted: usize,
+    modified: usize,
+}
+
+impl SentenceDiff {
+    /// Counts a run of changed sentences, `old` of them replaced by `new`:
+    /// they pair up in order, and the rest are deleted or inserted.
+    fn add_run(&mut self, old: usize, new: usize) {
+        let pairs = old.min(new);
+        self.modified += pairs;
+        self.deleted += old - pairs;
+        self.inserted += new - pairs;
+    }
+}
+
+/// Counts changed sentences with the Myers diff used for words, run on
+/// whole sentences: see [`Change::Modified`]. A paragraph holds few
+/// sentences, so this stays cheap.
+fn sentence_diff(old: &str, new: &str, options: DiffOptions) -> SentenceDiff {
+    let old_keys: Vec<Cow<str>> = sentences(old).into_iter().map(|s| sentence_key(s, options)).collect();
+    let new_keys: Vec<Cow<str>> = sentences(new).into_iter().map(|s| sentence_key(s, options)).collect();
+
+    let mut counts = SentenceDiff::default();
+    let (mut run_old, mut run_new) = (0, 0);
+    for op in capture_diff_slices(Algorithm::Myers, &old_keys, &new_keys) {
+        if let DiffOp::Equal { .. } = op {
+            counts.add_run(run_old, run_new);
+            (run_old, run_new) = (0, 0);
+        } else {
+            run_old += op.old_range().len();
+            run_new += op.new_range().len();
+        }
+    }
+    counts.add_run(run_old, run_new);
+    counts
+}
+
+/// What a sentence is compared by: its text without the trailing space, or
+/// its words alone when punctuation is ignored.
+fn sentence_key(sentence: &str, options: DiffOptions) -> Cow<'_, str> {
+    if options.ignore_punctuation {
+        Cow::Owned(without_punctuation(sentence))
+    } else {
+        Cow::Borrowed(sentence.trim_end())
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Moves and summary
 
 fn detect_moves(stories: &mut [StoryDiff]) {
@@ -904,40 +1093,47 @@ fn detect_moves(stories: &mut [StoryDiff]) {
     }
 }
 
-fn summarize(stories: &[StoryDiff]) -> Summary {
+/// One story's counts. A move counts once, where the paragraph arrives.
+fn summarize(story: &StoryDiff) -> Summary {
     let mut s = Summary::default();
-    for story in stories {
-        match story.status {
-            StoryStatus::Changed => s.stories_changed += 1,
-            StoryStatus::Added => s.stories_added += 1,
-            StoryStatus::Removed => s.stories_removed += 1,
-        }
-        for change in &story.changes {
-            match change {
-                Change::Inserted {
-                    moved_from: Some(_), ..
-                } => s.paragraphs_moved += 1,
-                Change::Inserted { text, .. } => {
-                    s.paragraphs_inserted += 1;
-                    s.words_inserted += word_count(text);
-                }
-                Change::Deleted { moved_to: Some(_), .. } => {}
-                Change::Deleted { text, .. } => {
-                    s.paragraphs_deleted += 1;
-                    s.words_deleted += word_count(text);
-                }
-                Change::Modified {
-                    words_inserted,
-                    words_deleted,
-                    ..
-                } => {
-                    s.paragraphs_modified += 1;
-                    s.words_inserted += words_inserted;
-                    s.words_deleted += words_deleted;
-                }
-                Change::Split { .. } => s.paragraphs_split += 1,
-                Change::Joined { .. } => s.paragraphs_joined += 1,
+    match story.status {
+        StoryStatus::Changed => s.stories_changed += 1,
+        StoryStatus::Added => s.stories_added += 1,
+        StoryStatus::Removed => s.stories_removed += 1,
+    }
+    for change in &story.changes {
+        match change {
+            Change::Inserted {
+                moved_from: Some(_), ..
+            } => s.paragraphs_moved += 1,
+            Change::Inserted { text, .. } => {
+                s.paragraphs_inserted += 1;
+                s.words_inserted += word_count(text);
+                s.sentences_inserted += sentence_count(text);
             }
+            Change::Deleted { moved_to: Some(_), .. } => {}
+            Change::Deleted { text, .. } => {
+                s.paragraphs_deleted += 1;
+                s.words_deleted += word_count(text);
+                s.sentences_deleted += sentence_count(text);
+            }
+            Change::Modified {
+                words_inserted,
+                words_deleted,
+                sentences_inserted,
+                sentences_deleted,
+                sentences_modified,
+                ..
+            } => {
+                s.paragraphs_modified += 1;
+                s.words_inserted += words_inserted;
+                s.words_deleted += words_deleted;
+                s.sentences_inserted += sentences_inserted;
+                s.sentences_deleted += sentences_deleted;
+                s.sentences_modified += sentences_modified;
+            }
+            Change::Split { .. } => s.paragraphs_split += 1,
+            Change::Joined { .. } => s.paragraphs_joined += 1,
         }
     }
     s
@@ -1262,6 +1458,30 @@ mod tests {
     }
 
     #[test]
+    fn ignored_punctuation_hides_the_spaces_next_to_it() {
+        let ignoring = DiffOptions {
+            ignore_punctuation: true,
+        };
+        let changes = |old: &str, new: &str| {
+            let (old, new) = (model(vec![story("u1", &[old])]), model(vec![story("u1", &[new])]));
+            diff_models(&old, &new, ignoring).summary
+        };
+        // Spacing around a mark is punctuation.
+        assert_eq!(changes("Ala,ma", "Ala, ma"), Summary::default());
+        assert_eq!(
+            changes("Szedł tak—nie inaczej.", "Szedł tak — nie inaczej."),
+            Summary::default()
+        );
+        assert_eq!(
+            changes("Ala,ma kota i psa, a Ola nie ma.", "Ala, ma kota i psa, a Ola nie ma."),
+            Summary::default()
+        );
+        // Words glued together or pulled apart are not.
+        let joined = changes("Wysłał e-mail.", "Wysłał email.");
+        assert_eq!((joined.words_inserted, joined.words_deleted), (1, 2));
+    }
+
+    #[test]
     fn excerpt_is_cut_at_a_word() {
         let long = "Litwo! Ojczyzno moja! ty jesteś jak zdrowie: Ile cię trzeba cenić, ten tylko się dowie";
         let e = excerpt(&story("u1", &[long]));
@@ -1279,5 +1499,235 @@ mod tests {
         let json = serde_json::to_value(&d).unwrap();
         assert_eq!(json["stories"][0]["changes"][0]["kind"], "modified");
         assert_eq!(json["stories"][0]["changes"][0]["segments"][1]["op"], "delete");
+    }
+
+    /// (inserted, deleted, modified) sentences in a diff's summary.
+    fn sentence_counts(d: &DocumentDiff) -> (usize, usize, usize) {
+        let s = &d.summary;
+        (s.sentences_inserted, s.sentences_deleted, s.sentences_modified)
+    }
+
+    /// Sentence counts of one paragraph changed from `old` to `new`.
+    fn sentences_changed(old: &str, new: &str) -> (usize, usize, usize) {
+        sentence_counts(&diff(vec![story("u1", &[old])], vec![story("u1", &[new])]))
+    }
+
+    #[test]
+    fn modified_paragraphs_count_their_changed_sentences() {
+        let two = "Nikt na nią nie czekał. Wiatr niósł zapach żywicy.";
+        assert_eq!(
+            sentences_changed(two, "Nikt na nią nie czekał. Wiatr niósł zapach dymu."),
+            (0, 0, 1)
+        );
+        assert_eq!(sentences_changed(two, &format!("{two} Zrobiło się zimno.")), (1, 0, 0));
+        assert_eq!(sentences_changed(two, "Wiatr niósł zapach żywicy."), (0, 1, 0));
+        assert_eq!(
+            sentences_changed(two, "Nikt nie czekał. Było późno. Wiatr niósł zapach żywicy."),
+            (1, 0, 1)
+        );
+        assert_eq!(
+            sentences_changed("— Nie wiem — odparła.", "— Nie wiem — odparła. — Może jutro."),
+            (1, 0, 0)
+        );
+        assert_eq!(
+            sentences_changed("Dr. Smith came. He sat.", "Dr. Smith came late. He sat."),
+            (0, 0, 1)
+        );
+        let d = diff(
+            vec![story("u1", &["Ala ma kota."])],
+            vec![story("u1", &["Ala ma psa."])],
+        );
+        assert!(matches!(
+            d.stories[0].changes[0],
+            Change::Modified {
+                sentences_modified: 1,
+                sentences_inserted: 0,
+                sentences_deleted: 0,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn inserted_and_deleted_paragraphs_count_all_their_sentences() {
+        let d = diff(
+            vec![story("u1", &["Keep this.", "Old text goes. All of it."])],
+            vec![story(
+                "u1",
+                &["Keep this.", "Brand new words. Dr. Smith wrote them. Really!"],
+            )],
+        );
+        assert_eq!(d.summary.paragraphs_inserted + d.summary.paragraphs_deleted, 2);
+        assert_eq!(sentence_counts(&d), (3, 2, 0));
+    }
+
+    #[test]
+    fn moves_splits_and_joins_count_no_sentences() {
+        let paragraphs = [
+            "Alpha paragraph has words. And a second sentence.",
+            "Beta paragraph has words.",
+            "Gamma paragraph has words.",
+        ];
+        let moved = diff(
+            vec![story("u1", &paragraphs)],
+            vec![story("u1", &[paragraphs[1], paragraphs[2], paragraphs[0]])],
+        );
+        assert_eq!(moved.summary.paragraphs_moved, 1);
+        assert_eq!(sentence_counts(&moved), (0, 0, 0));
+
+        let split = diff(
+            vec![story(
+                "u1",
+                &["Intro.", "Nikt na nią nie czekał. Wiatr niósł zapach.", "End."],
+            )],
+            vec![story(
+                "u1",
+                &["Intro.", "Nikt na nią nie czekał.", "Wiatr niósł zapach.", "End."],
+            )],
+        );
+        assert_eq!(split.summary.paragraphs_split, 1);
+        assert_eq!(sentence_counts(&split), (0, 0, 0));
+
+        let joined = diff(
+            vec![story("u1", &["Pierwsze zdanie.", "Drugie zdanie.", "Koniec."])],
+            vec![story("u1", &["Pierwsze zdanie. Drugie zdanie.", "Koniec."])],
+        );
+        assert_eq!(joined.summary.paragraphs_joined, 1);
+        assert_eq!(sentence_counts(&joined), (0, 0, 0));
+    }
+
+    #[test]
+    fn ignored_punctuation_is_ignored_in_sentences() {
+        let old = model(vec![story("u1", &["Ala ma kota. Ola ma psa, i rybki."])]);
+        let new = model(vec![story("u1", &["Ala ma kotka. Ola ma psa i rybki."])]);
+        let shown = diff_models(&old, &new, DiffOptions::default());
+        assert_eq!(sentence_counts(&shown), (0, 0, 2));
+        let ignoring = diff_models(
+            &old,
+            &new,
+            DiffOptions {
+                ignore_punctuation: true,
+            },
+        );
+        assert_eq!(sentence_counts(&ignoring), (0, 0, 1));
+    }
+
+    #[test]
+    fn story_summaries_add_up_to_the_total() {
+        let d = diff(
+            vec![
+                story("u1", &["Ala ma kota.", "Usunięty akapit tekstu."]),
+                story("u2", &["Old sidebar text only."]),
+            ],
+            vec![
+                story("u1", &["Ala ma psa. I rybki.", "Zupełnie nowe słowa tutaj."]),
+                story("u9", &["A new caption, unrelated. Two sentences."]),
+            ],
+        );
+        assert_eq!(d.stories.len(), 3);
+        let total = d
+            .stories
+            .iter()
+            .fold(Summary::default(), |sum, story| sum + story.summary);
+        assert_eq!(total, d.summary);
+        let changed = &d.stories[0].summary;
+        assert_eq!((changed.stories_changed, changed.stories_added), (1, 0));
+        assert_eq!(
+            (
+                changed.sentences_inserted,
+                changed.sentences_deleted,
+                changed.sentences_modified
+            ),
+            (2, 1, 1)
+        );
+        assert_eq!(d.stories[1].summary.sentences_inserted, 2);
+        assert_eq!(d.stories[2].summary.sentences_deleted, 1);
+    }
+
+    /// The class of the only change between two one-paragraph versions.
+    fn class_of(old: &[&str], new: &[&str]) -> ChangeClass {
+        let d = diff(vec![story("u1", old)], vec![story("u1", new)]);
+        let changes = &d.stories[0].changes;
+        assert_eq!(changes.len(), 1, "{changes:?}");
+        changes[0].class()
+    }
+
+    #[test]
+    fn changes_are_classed_as_wording_or_punctuation() {
+        use ChangeClass::{Punctuation, Wording};
+        assert_eq!(class_of(&["Tak, rzekł on."], &["Tak rzekł on!"]), Punctuation);
+        assert_eq!(
+            class_of(&["Szedł tak—nie inaczej."], &["Szedł tak – nie inaczej."]),
+            Punctuation
+        );
+        // A space next to a mark is the only spacing change canonical text keeps.
+        assert_eq!(class_of(&["Ala ma kota ."], &["Ala ma kota."]), Punctuation);
+        assert_eq!(
+            class_of(&["Ala ma kota i psa."], &["Ala ma czarnego kota i psa."]),
+            Wording
+        );
+        assert_eq!(class_of(&["Długa i stroma."], &["Długa, kręta i stroma."]), Wording);
+        assert_eq!(class_of(&["Wysłał e-mail."], &["Wysłał email."]), Wording);
+        assert_eq!(class_of(&["Ala ma kota."], &["ala ma kota."]), Wording);
+        assert_eq!(
+            class_of(&["Rozdział.", "Koniec."], &["Rozdział.", "* * *", "Koniec."]),
+            Punctuation
+        );
+        assert_eq!(
+            class_of(&["Rozdział.", "Koniec."], &["Rozdział.", "Nowe zdanie.", "Koniec."]),
+            Wording
+        );
+        assert_eq!(
+            class_of(&["Jeden. Dwa.", "Koniec."], &["Jeden.", "Dwa.", "Koniec."]),
+            Wording
+        );
+
+        let d = diff(
+            vec![story("u1", &["One two three."])],
+            vec![story("u1", &["One, two three."])],
+        );
+        let json = serde_json::to_value(&d).unwrap();
+        assert_eq!(json["stories"][0]["changes"][0]["class"], "punctuation");
+        assert_eq!(json["stories"][0]["changes"][0]["sentences_modified"], 1);
+        assert_eq!(json["stories"][0]["summary"]["sentences_modified"], 1);
+        assert_eq!(json["summary"]["sentences_modified"], 1);
+    }
+
+    #[test]
+    fn ignoring_punctuation_hides_exactly_the_punctuation_changes() {
+        let pairs = [
+            ("Tak, rzekł on.", "Tak rzekł on!"),
+            ("Ala ma kota .", "Ala ma kota."),
+            ("Szedł tak—nie inaczej.", "Szedł tak — nie inaczej."),
+            ("Ala,ma", "Ala, ma"),
+            ("Ala,ma kota i psa, a Ola nie ma.", "Ala, ma kota i psa, a Ola nie ma."),
+            ("Wysłał e-mail.", "Wysłał email."),
+            ("Ala ma kota i psa.", "Ala ma czarnego kota i psa."),
+            ("Długa i stroma.", "Długa, kręta i stroma."),
+        ];
+        let ignoring = DiffOptions {
+            ignore_punctuation: true,
+        };
+        for (old_text, new_text) in pairs {
+            let old = model(vec![story("u1", &[old_text])]);
+            let new = model(vec![story("u1", &[new_text])]);
+            let shown = diff_models(&old, &new, DiffOptions::default());
+            let punctuation = shown.stories[0]
+                .changes
+                .iter()
+                .all(|c| c.class() == ChangeClass::Punctuation);
+            let hidden = diff_models(&old, &new, ignoring);
+            assert_eq!(
+                hidden.is_empty(),
+                punctuation,
+                "{old_text:?} -> {new_text:?}: {hidden:?}"
+            );
+            let still_punctuation = hidden
+                .stories
+                .iter()
+                .flat_map(|s| &s.changes)
+                .any(|c| c.class() == ChangeClass::Punctuation);
+            assert!(!still_punctuation, "{hidden:?}");
+        }
     }
 }
