@@ -9,11 +9,12 @@
 //
 // Assumptions spike S2 checks on real InDesign 2026 and 2027:
 // - plugin.create runs at InDesign start with no panel open (PL-6);
-// - require("os").homedir() gives the home folder, and require("fs")
-//   reads absolute paths with the manifest's fullAccess permission;
+// - require("os").homedir() gives the home folder (if not, it is taken
+//   from the plugin's data folder), and require("fs") reads and writes
+//   absolute paths with the manifest's fullAccess permission;
 // - app.open(path, false) opens a document without a window.
 
-const { entrypoints } = require("uxp");
+const uxp = require("uxp");
 const indesign = require("indesign");
 const fs = require("fs");
 const os = require("os");
@@ -26,12 +27,20 @@ const { PLUGIN_VERSION } = require("./src/version");
 
 const { app } = indesign;
 
-function homeFolder() {
+// The plugin's data folder lies in ~/Library/Application Support/Adobe.
+async function homeFolder() {
   if (typeof os.homedir === "function") {
     return os.homedir();
   }
-  throw new Error("cannot find the home folder");
+  const data = await uxp.storage.localFileSystem.getDataFolder();
+  const match = /^(\/Users\/[^/]+)\//.exec(data.nativePath);
+  if (match) {
+    return match[1];
+  }
+  throw new Error(`cannot find the home folder from ${data.nativePath}`);
 }
+
+let home = null;
 
 function readText(path) {
   return fs.readFileSync(path, { encoding: "utf-8" });
@@ -42,7 +51,10 @@ function writeText(path, text) {
 }
 
 function loadConfig() {
-  return readLinkConfig({ home: homeFolder(), readText });
+  if (home === null) {
+    throw new Error("the home folder is not known yet");
+  }
+  return readLinkConfig({ home, readText });
 }
 
 const versions = { plugin: PLUGIN_VERSION, indesign: app.version };
@@ -65,10 +77,15 @@ const link = new Link({
   log: (line) => console.log(`BookWorm: ${line}`),
 });
 
-entrypoints.setup({
+uxp.entrypoints.setup({
   plugin: {
     create() {
-      link.start();
+      homeFolder()
+        .then((folder) => {
+          home = folder;
+          link.start();
+        })
+        .catch((error) => console.log(`BookWorm: ${error.message}`));
     },
     destroy() {
       link.stop();
