@@ -3,6 +3,7 @@
 //! library crates; this tool is for development, spikes and scripting.
 
 mod check;
+mod info;
 mod load;
 mod s4;
 
@@ -94,6 +95,15 @@ enum Command {
         /// Also write the full results as JSON to this file.
         #[arg(long, value_name = "FILE")]
         json: Option<PathBuf>,
+    },
+    /// Show what a file is, the InDesign version that saved it, and its XMP
+    /// metadata: document and instance IDs, dates and linked files. Reads
+    /// .indd, .indt and .idml files.
+    Info {
+        file: PathBuf,
+        /// Print JSON instead.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -194,6 +204,14 @@ fn main() -> Result<()> {
             print!("{}", check::markdown(&results));
             if let Some(target) = json {
                 write_output(&target, &serde_json::to_string_pretty(&results)?)?;
+            }
+        }
+        Command::Info { file, json } => {
+            let info = info::info(&file)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&info)?);
+            } else {
+                print!("{}", info::text(&info));
             }
         }
     }
