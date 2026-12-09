@@ -4,12 +4,12 @@
 
 use serde::Serialize;
 
-use crate::diff::{Change, DocumentDiff, Location, Place, Segment, StoryDiff, StoryStatus, Summary};
+use crate::diff::{Change, ChangeClass, DocumentDiff, Location, Place, Segment, StoryDiff, StoryStatus, Summary};
 use crate::model::{Extractor, ParagraphKind};
 
 /// Format identifier written into JSON reports. A format can gain fields,
-/// such as the sentence counts, so readers must skip fields they do not
-/// know. A breaking change gets a new number (plan decision 7).
+/// such as `class` and the sentence counts, so readers must skip fields
+/// they do not know. A breaking change gets a new number (plan decision 7).
 pub const JSON_FORMAT: &str = "bookworm.diff/1";
 
 /// Names shown for the two versions, such as file names or version labels.
@@ -144,6 +144,12 @@ fn story_heading(story: &StoryDiff) -> String {
 
 /// The italic label line and the body line of one change.
 fn change_lines(story: &StoryDiff, change: &Change) -> (String, Option<String>) {
+    // Wording is the usual class, so only punctuation changes say theirs:
+    // "Paragraph 3 · punctuation changed".
+    let class = match change.class() {
+        ChangeClass::Wording => "",
+        ChangeClass::Punctuation => "punctuation ",
+    };
     match change {
         Change::Inserted {
             place,
@@ -154,7 +160,10 @@ fn change_lines(story: &StoryDiff, change: &Change) -> (String, Option<String>) 
         } => {
             let at = position(*place, page.as_deref(), false);
             match moved_from {
-                None => (format!("{at} · inserted"), Some(format!("**{}**", escape_inline(text)))),
+                None => (
+                    format!("{at} · {class}inserted"),
+                    Some(format!("**{}**", escape_inline(text))),
+                ),
                 Some(from) => (
                     format!("{at} · moved here from {}", location(story, from)),
                     Some(escape_line_start(escape_inline(text))),
@@ -170,14 +179,17 @@ fn change_lines(story: &StoryDiff, change: &Change) -> (String, Option<String>) 
         } => {
             let at = position(*place, page.as_deref(), true);
             match moved_to {
-                None => (format!("{at} · deleted"), Some(format!("~~{}~~", escape_inline(text)))),
+                None => (
+                    format!("{at} · {class}deleted"),
+                    Some(format!("~~{}~~", escape_inline(text))),
+                ),
                 Some(to) => (format!("{at} · moved to {}", location(story, to)), None),
             }
         }
         Change::Modified {
             place, page, segments, ..
         } => (
-            format!("{} · changed", position(*place, page.as_deref(), false)),
+            format!("{} · {class}changed", position(*place, page.as_deref(), false)),
             Some(markdown_segments(segments)),
         ),
         Change::Split {
@@ -565,6 +577,22 @@ mod tests {
     }
 
     #[test]
+    fn punctuation_changes_say_so() {
+        let old = model(&["Tak rzekł stary.", "Koniec."]);
+        let new = model(&["Tak, rzekł stary.", "* * *", "Koniec."]);
+        let d = diff_models(&old, &new, DiffOptions::default());
+        let md = markdown(&d, Labels { old: "a", new: "b" });
+        assert!(
+            md.contains("_Paragraph 1 · punctuation changed_\n\n~~Tak~~ **Tak,** rzekł stary.\n"),
+            "{md}"
+        );
+        assert!(
+            md.contains("_Paragraph 2 · punctuation inserted_\n\n**\\* \\* \\***\n"),
+            "{md}"
+        );
+    }
+
+    #[test]
     fn json_report_only_adds_fields() {
         let old = model(&["Ala ma kota.", "Drugi akapit tutaj."]);
         let new = model(&["Ala, ma kota.", "Drugi akapit tutaj. Nowe zdanie."]);
@@ -605,8 +633,10 @@ mod tests {
         ] {
             assert!(!first[key].is_null(), "change.{key}");
         }
+        assert_eq!(first["class"], "punctuation");
         assert_eq!(first["sentences_modified"], 1);
         let second = &story["changes"][1];
+        assert_eq!(second["class"], "wording");
         assert_eq!(second["sentences_inserted"], 1);
         assert_eq!(second["sentences_modified"], 0);
     }

@@ -11,8 +11,8 @@
 //!    The same diff over whole sentences counts the sentences inserted,
 //!    deleted and modified.
 //! 5. A deleted paragraph whose exact text was inserted elsewhere is a move.
-//! 6. Each story and the whole diff get counts of paragraphs, words and
-//!    sentences.
+//! 6. Each change is classed as wording or punctuation, and each story and
+//!    the whole diff get counts of paragraphs, words and sentences.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -173,6 +173,38 @@ pub struct Location {
     pub place: Place,
 }
 
+/// What a change is about (DF-13).
+///
+/// DF-13 also names a whitespace class, which cannot occur yet: canonical
+/// text makes every run of whitespace one space (plan decision 3), so a
+/// change in the kind or amount of spacing never reaches the diff. A space
+/// added or removed next to a punctuation mark ("kota ." to "kota.") still
+/// does; it changes no word, so it counts as punctuation. Add the class
+/// when canonical text keeps spacing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeClass {
+    /// Words inserted, deleted or replaced, and paragraphs moved, split or
+    /// joined: everything that is not punctuation alone.
+    Wording,
+    /// Punctuation marks or symbols, and the spaces next to them, with no
+    /// word inserted or deleted. [`DiffOptions::ignore_punctuation`] hides
+    /// these changes.
+    Punctuation,
+}
+
+impl ChangeClass {
+    /// The class of a paragraph inserted, deleted, split or joined whole:
+    /// punctuation when its texts hold no word at all, such as "* * *".
+    fn of_texts<'a>(texts: impl IntoIterator<Item = &'a str>) -> Self {
+        if texts.into_iter().all(|text| word_count(text) == 0) {
+            ChangeClass::Punctuation
+        } else {
+            ChangeClass::Wording
+        }
+    }
+}
+
 /// One changed paragraph. Indexes count the story's paragraphs from 0:
 /// `paragraph` in the new version, `old_paragraph` in the old one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -186,6 +218,7 @@ pub enum Change {
         page: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         moved_from: Option<Location>,
+        class: ChangeClass,
     },
     Deleted {
         old_paragraph: usize,
@@ -195,6 +228,7 @@ pub enum Change {
         page: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         moved_to: Option<Location>,
+        class: ChangeClass,
     },
     /// A paragraph whose text changed.
     ///
@@ -203,6 +237,8 @@ pub enum Change {
     /// and `i` new, pairs them in order into `min(d, i)` modified
     /// sentences, and the rest count as deleted or inserted. With
     /// punctuation ignored, sentences are compared without it.
+    ///
+    /// It is a punctuation change when it inserts and deletes no word.
     Modified {
         old_paragraph: usize,
         paragraph: usize,
@@ -216,6 +252,7 @@ pub enum Change {
         sentences_inserted: usize,
         sentences_deleted: usize,
         sentences_modified: usize,
+        class: ChangeClass,
     },
     /// One paragraph broken into several; the text is unchanged.
     Split {
@@ -228,6 +265,7 @@ pub enum Change {
         texts: Vec<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         page: Option<String>,
+        class: ChangeClass,
     },
     /// Several paragraphs joined into one; the text is unchanged.
     Joined {
@@ -239,7 +277,21 @@ pub enum Change {
         texts: Vec<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         page: Option<String>,
+        class: ChangeClass,
     },
+}
+
+impl Change {
+    /// The change's class (DF-13).
+    pub fn class(&self) -> ChangeClass {
+        match self {
+            Change::Inserted { class, .. }
+            | Change::Deleted { class, .. }
+            | Change::Modified { class, .. }
+            | Change::Split { class, .. }
+            | Change::Joined { class, .. } => *class,
+        }
+    }
 }
 
 /// A run of text in a modified paragraph. Concatenating the `Equal` and
@@ -359,6 +411,7 @@ fn inserted(index: usize, p: &Paragraph, place: Place) -> Change {
         text: p.text.clone(),
         page: p.page.clone(),
         moved_from: None,
+        class: ChangeClass::of_texts([p.text.as_str()]),
     }
 }
 
@@ -369,6 +422,7 @@ fn deleted(index: usize, p: &Paragraph, place: Place) -> Change {
         text: p.text.clone(),
         page: p.page.clone(),
         moved_to: None,
+        class: ChangeClass::of_texts([p.text.as_str()]),
     }
 }
 
@@ -579,9 +633,11 @@ impl Block<'_> {
 
     fn emit_split(&self, pi: usize, window: Range<usize>, changes: &mut Vec<Change>) {
         let indexes: Vec<usize> = window.map(|k| self.new_start + k).collect();
+        let texts: Vec<String> = indexes.iter().map(|&j| self.new[j].text.clone()).collect();
         changes.push(Change::Split {
             old_paragraph: self.old_start + pi,
-            texts: indexes.iter().map(|&j| self.new[j].text.clone()).collect(),
+            class: ChangeClass::of_texts(texts.iter().map(String::as_str)),
+            texts,
             page: self.new[indexes[0]].page.clone(),
             place: self.new_places[indexes[0]],
             paragraphs: indexes,
@@ -590,9 +646,11 @@ impl Block<'_> {
 
     fn emit_joined(&self, window: Range<usize>, pj: usize, changes: &mut Vec<Change>) {
         let indexes: Vec<usize> = window.map(|k| self.old_start + k).collect();
+        let texts: Vec<String> = indexes.iter().map(|&i| self.old[i].text.clone()).collect();
         let j = self.new_start + pj;
         changes.push(Change::Joined {
-            texts: indexes.iter().map(|&i| self.old[i].text.clone()).collect(),
+            class: ChangeClass::of_texts(texts.iter().map(String::as_str)),
+            texts,
             old_paragraphs: indexes,
             paragraph: j,
             place: self.new_places[j],
@@ -667,6 +725,11 @@ impl Block<'_> {
             return;
         };
         let sentences = sentence_diff(old, new, options);
+        let class = if words.inserted + words.deleted == 0 {
+            ChangeClass::Punctuation
+        } else {
+            ChangeClass::Wording
+        };
         changes.push(Change::Modified {
             old_paragraph: i,
             paragraph: j,
@@ -678,6 +741,7 @@ impl Block<'_> {
             sentences_inserted: sentences.inserted,
             sentences_deleted: sentences.deleted,
             sentences_modified: sentences.modified,
+            class,
         });
     }
 }
@@ -1578,5 +1642,92 @@ mod tests {
         );
         assert_eq!(d.stories[1].summary.sentences_inserted, 2);
         assert_eq!(d.stories[2].summary.sentences_deleted, 1);
+    }
+
+    /// The class of the only change between two one-paragraph versions.
+    fn class_of(old: &[&str], new: &[&str]) -> ChangeClass {
+        let d = diff(vec![story("u1", old)], vec![story("u1", new)]);
+        let changes = &d.stories[0].changes;
+        assert_eq!(changes.len(), 1, "{changes:?}");
+        changes[0].class()
+    }
+
+    #[test]
+    fn changes_are_classed_as_wording_or_punctuation() {
+        use ChangeClass::{Punctuation, Wording};
+        assert_eq!(class_of(&["Tak, rzekł on."], &["Tak rzekł on!"]), Punctuation);
+        assert_eq!(
+            class_of(&["Szedł tak—nie inaczej."], &["Szedł tak – nie inaczej."]),
+            Punctuation
+        );
+        // A space next to a mark is the only spacing change canonical text keeps.
+        assert_eq!(class_of(&["Ala ma kota ."], &["Ala ma kota."]), Punctuation);
+        assert_eq!(
+            class_of(&["Ala ma kota i psa."], &["Ala ma czarnego kota i psa."]),
+            Wording
+        );
+        assert_eq!(class_of(&["Długa i stroma."], &["Długa, kręta i stroma."]), Wording);
+        assert_eq!(class_of(&["Wysłał e-mail."], &["Wysłał email."]), Wording);
+        assert_eq!(class_of(&["Ala ma kota."], &["ala ma kota."]), Wording);
+        assert_eq!(
+            class_of(&["Rozdział.", "Koniec."], &["Rozdział.", "* * *", "Koniec."]),
+            Punctuation
+        );
+        assert_eq!(
+            class_of(&["Rozdział.", "Koniec."], &["Rozdział.", "Nowe zdanie.", "Koniec."]),
+            Wording
+        );
+        assert_eq!(
+            class_of(&["Jeden. Dwa.", "Koniec."], &["Jeden.", "Dwa.", "Koniec."]),
+            Wording
+        );
+
+        let d = diff(
+            vec![story("u1", &["One two three."])],
+            vec![story("u1", &["One, two three."])],
+        );
+        let json = serde_json::to_value(&d).unwrap();
+        assert_eq!(json["stories"][0]["changes"][0]["class"], "punctuation");
+        assert_eq!(json["stories"][0]["changes"][0]["sentences_modified"], 1);
+        assert_eq!(json["stories"][0]["summary"]["sentences_modified"], 1);
+        assert_eq!(json["summary"]["sentences_modified"], 1);
+    }
+
+    #[test]
+    fn ignoring_punctuation_hides_exactly_the_punctuation_changes() {
+        let pairs = [
+            ("Tak, rzekł on.", "Tak rzekł on!"),
+            ("Ala ma kota .", "Ala ma kota."),
+            ("Szedł tak—nie inaczej.", "Szedł tak — nie inaczej."),
+            ("Ala,ma", "Ala, ma"),
+            ("Ala,ma kota i psa, a Ola nie ma.", "Ala, ma kota i psa, a Ola nie ma."),
+            ("Wysłał e-mail.", "Wysłał email."),
+            ("Ala ma kota i psa.", "Ala ma czarnego kota i psa."),
+            ("Długa i stroma.", "Długa, kręta i stroma."),
+        ];
+        let ignoring = DiffOptions {
+            ignore_punctuation: true,
+        };
+        for (old_text, new_text) in pairs {
+            let old = model(vec![story("u1", &[old_text])]);
+            let new = model(vec![story("u1", &[new_text])]);
+            let shown = diff_models(&old, &new, DiffOptions::default());
+            let punctuation = shown.stories[0]
+                .changes
+                .iter()
+                .all(|c| c.class() == ChangeClass::Punctuation);
+            let hidden = diff_models(&old, &new, ignoring);
+            assert_eq!(
+                hidden.is_empty(),
+                punctuation,
+                "{old_text:?} -> {new_text:?}: {hidden:?}"
+            );
+            let still_punctuation = hidden
+                .stories
+                .iter()
+                .flat_map(|s| &s.changes)
+                .any(|c| c.class() == ChangeClass::Punctuation);
+            assert!(!still_punctuation, "{hidden:?}");
+        }
     }
 }

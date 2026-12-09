@@ -2,16 +2,16 @@
 //!
 //! Scores the diff against annotated pairs: word-level precision and
 //! recall, plus moved, split and joined paragraphs, and, where annotated,
-//! sentence counts. Pairs come from a folder (one sub-folder per pair:
-//! `old.idml` or `old.indd`, `new.*` and `expected.json`) or from the
-//! built-in synthetic scenarios, which edit a generated chapter the way
-//! an editor would.
+//! sentence counts and punctuation changes. Pairs come from a folder (one
+//! sub-folder per pair: `old.idml` or `old.indd`, `new.*` and
+//! `expected.json`) or from the built-in synthetic scenarios, which edit a
+//! generated chapter the way an editor would.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use bookworm_core::quality::{Annotation, Score, SentenceCounts, WordChanges, score};
+use bookworm_core::quality::{Annotation, Score, SentenceCounts, WordChanges, punctuation_changes, score};
 use bookworm_core::report::{self, Labels, escape_inline};
 use bookworm_core::{DiffOptions, DocumentDiff, diff_models};
 use bookworm_idml::synthetic::{IdmlBuilder, escape};
@@ -44,9 +44,14 @@ pub struct PairResult {
     pub structure_ok: bool,
     /// Sentences inserted, deleted and modified, as reported.
     pub sentences: SentenceCounts,
+    /// Changes classed as punctuation, as reported.
+    pub punctuation_changes: usize,
     /// Sentence counts as annotated, when they are.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sentences_ok: Option<bool>,
+    /// Punctuation changes as annotated, when they are.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub classes_ok: Option<bool>,
     /// For punctuation-only pairs: shown by default, hidden on request.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub punctuation_ok: Option<bool>,
@@ -67,7 +72,9 @@ pub fn evaluate(pair: &Pair) -> (PairResult, Option<DocumentDiff>) {
         recall: 0.0,
         structure_ok: false,
         sentences: SentenceCounts::default(),
+        punctuation_changes: 0,
         sentences_ok: None,
+        classes_ok: None,
         punctuation_ok: None,
         unchanged_ok: None,
         passed: false,
@@ -92,7 +99,12 @@ pub fn evaluate(pair: &Pair) -> (PairResult, Option<DocumentDiff>) {
         && s.paragraphs_split == pair.expected.split
         && s.paragraphs_joined == pair.expected.joined;
     result.sentences = SentenceCounts::from(s);
+    result.punctuation_changes = punctuation_changes(&diff);
     result.sentences_ok = pair.expected.sentences.map(|expected| expected == result.sentences);
+    result.classes_ok = pair
+        .expected
+        .punctuation_changes
+        .map(|expected| expected == result.punctuation_changes);
     if pair.punctuation_only {
         let ignoring = diff_models(
             &old.model,
@@ -113,6 +125,7 @@ pub fn evaluate(pair: &Pair) -> (PairResult, Option<DocumentDiff>) {
         && result.recall >= TARGET
         && result.structure_ok
         && result.sentences_ok != Some(false)
+        && result.classes_ok != Some(false)
         && result.punctuation_ok != Some(false)
         && result.unchanged_ok != Some(false);
     (result, Some(diff))
@@ -201,7 +214,7 @@ pub fn markdown(results: &[PairResult]) -> String {
     ));
     out.push_str(concat!(
         "| Pair | Edit | Expected | Reported | Precision | Recall ",
-        "| Moves, splits, joins | Sentences | Other check | Result |\n",
+        "| Moves, splits, joins | Sentences, classes | Other check | Result |\n",
     ));
     out.push_str("|---|---|---:|---:|---:|---:|---|---|---|---|\n");
     for r in results {
@@ -211,13 +224,13 @@ pub fn markdown(results: &[PairResult]) -> String {
             (_, Some(ok), _) => format!("no changes reported: {}", yes_no(ok)),
             _ => String::new(),
         };
-        let counts = match r.sentences_ok {
-            None => String::new(),
-            Some(false) => format!(
-                "differs: {} inserted, {} deleted, {} changed",
-                r.sentences.inserted, r.sentences.deleted, r.sentences.modified
+        let counts = match (r.sentences_ok, r.classes_ok) {
+            (None, None) => String::new(),
+            (Some(false), _) | (_, Some(false)) => format!(
+                "differs: sentences {} inserted, {} deleted, {} changed; {} punctuation changes",
+                r.sentences.inserted, r.sentences.deleted, r.sentences.modified, r.punctuation_changes
             ),
-            Some(true) => "as annotated".to_string(),
+            _ => "as annotated".to_string(),
         };
         out.push_str(&format!(
             "| {} | {} | {} | {} | {:.1}% | {:.1}% | {} | {} | {} | {} |\n",
@@ -398,7 +411,8 @@ fn reflowed(paragraph: &str) -> String {
 }
 
 /// The words a proofreader marks, and the sentences inserted, deleted and
-/// modified.
+/// modified. All synthetic edits but one change words, so no change is
+/// expected to be punctuation alone.
 fn annotation(note: &str, inserted: &[&str], deleted: &[&str], sentences: [usize; 3]) -> Annotation {
     let [sentences_inserted, sentences_deleted, sentences_modified] = sentences;
     Annotation {
@@ -409,6 +423,7 @@ fn annotation(note: &str, inserted: &[&str], deleted: &[&str], sentences: [usize
             sentences_deleted,
             sentences_modified,
         )),
+        punctuation_changes: Some(0),
         note: note.to_string(),
         ..Annotation::default()
     }
@@ -569,6 +584,7 @@ pub fn synthetic_pairs() -> Vec<Pair> {
         annotation("comma to semicolon, comma to dash", &[], &[], [0, 0, 2]),
     );
     punctuation.punctuation_only = true;
+    punctuation.expected.punctuation_changes = Some(2);
     pairs.push(punctuation);
 
     let mut new = base.clone();
