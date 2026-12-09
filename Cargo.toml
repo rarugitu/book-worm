@@ -13,6 +13,7 @@ rust-version = "1.85"
 # indd-utils, pinned once for every crate that uses it. Update
 # bookworm-convert's INDD_UTILS_REVISION with it.
 indd = { git = "https://github.com/storytold/indd-utils", rev = "368a72e486749bf9689857d6fdc85292ebe017aa", version = "0.1.0" }
+sha2 = "0.10"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
