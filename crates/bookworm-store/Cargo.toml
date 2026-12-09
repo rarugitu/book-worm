@@ -1,0 +1,24 @@
+[package]
+name = "bookworm-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "BookWorm history repositories: snapshots in git, files as deduplicated chunks, byte-exact restore"
+publish = false
+
+[dependencies]
+bookworm-core = { version = "0.1.0", path = "../bookworm-core" }
+fastcdc = "3"
+git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.10"
+thiserror = "2.0.21"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
