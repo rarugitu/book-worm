@@ -7,6 +7,7 @@
 pub mod diff;
 pub mod model;
 pub mod normalize;
+pub mod pagemap;
 pub mod quality;
 pub mod report;
 

@@ -1,0 +1,40 @@
+{
+  "manifestVersion": 5,
+  "id": "dev.pieszy.bookworm",
+  "name": "BookWorm",
+  "version": "0.1.0",
+  "main": "index.js",
+  "host": {
+    "app": "ID",
+    "minVersion": "21.0.0"
+  },
+  "entrypoints": [
+    {
+      "type": "command",
+      "id": "snapshotNow",
+      "label": {
+        "default": "BookWorm: Snapshot This Project Now"
+      }
+    }
+  ],
+  "requiredPermissions": {
+    "localFileSystem": "fullAccess",
+    "network": {
+      "domains": [
+        "ws://127.0.0.1:47811",
+        "http://127.0.0.1:47811",
+        "ws://127.0.0.1:47812",
+        "http://127.0.0.1:47812",
+        "ws://127.0.0.1:47813",
+        "http://127.0.0.1:47813",
+        "ws://localhost:47811",
+        "http://localhost:47811",
+        "ws://localhost:47812",
+        "http://localhost:47812",
+        "ws://localhost:47813",
+        "http://localhost:47813"
+      ]
+    },
+    "allowCodeGenerationFromStrings": false
+  }
+}

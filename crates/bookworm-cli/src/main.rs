@@ -35,6 +35,9 @@ enum Command {
         /// Print the text model as JSON instead.
         #[arg(long)]
         json: bool,
+        /// The plugin's page map for this file: paragraphs get pages.
+        #[arg(long, value_name = "FILE")]
+        pagemap: Option<PathBuf>,
     },
     /// Compare the text of two versions (.idml, .indd or .indt).
     Diff {
@@ -50,6 +53,12 @@ enum Command {
         /// Hide changes to punctuation alone.
         #[arg(long)]
         ignore_punctuation: bool,
+        /// The plugin's page map for the old version.
+        #[arg(long, value_name = "FILE")]
+        old_pagemap: Option<PathBuf>,
+        /// The plugin's page map for the new version.
+        #[arg(long, value_name = "FILE")]
+        new_pagemap: Option<PathBuf>,
     },
     /// Convert an .indd or .indt file to IDML without InDesign.
     Convert {
@@ -90,8 +99,9 @@ enum Command {
 
 fn main() -> Result<()> {
     match Cli::parse().command {
-        Command::Text { file, json } => {
-            let loaded = load::load_text(&file)?;
+        Command::Text { file, json, pagemap } => {
+            let mut loaded = load::load_text(&file)?;
+            load::apply_page_map(&mut loaded.model, pagemap.as_deref())?;
             load::print_warnings(&loaded.warnings);
             if json {
                 println!("{}", serde_json::to_string_pretty(&loaded.model)?);
@@ -105,9 +115,13 @@ fn main() -> Result<()> {
             markdown,
             json,
             ignore_punctuation,
+            old_pagemap,
+            new_pagemap,
         } => {
-            let old_text = load::load_text(&old)?;
-            let new_text = load::load_text(&new)?;
+            let mut old_text = load::load_text(&old)?;
+            let mut new_text = load::load_text(&new)?;
+            load::apply_page_map(&mut old_text.model, old_pagemap.as_deref())?;
+            load::apply_page_map(&mut new_text.model, new_pagemap.as_deref())?;
             load::print_warnings(&old_text.warnings);
             load::print_warnings(&new_text.warnings);
             let diff = diff_models(&old_text.model, &new_text.model, DiffOptions { ignore_punctuation });

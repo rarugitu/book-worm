@@ -4,6 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use bookworm_core::pagemap::PageMap;
 use bookworm_core::{Extractor, ExtractorKind, TextModel};
 use bookworm_idml::{looks_like_idml, read_idml};
 
@@ -37,6 +38,19 @@ pub fn text_from_bytes(bytes: &[u8], name: &str) -> Result<Loaded> {
         });
     }
     bail!("neither an IDML package nor an InDesign document")
+}
+
+/// Gives the model's paragraphs pages from a page map file, if one is named.
+pub fn apply_page_map(model: &mut TextModel, page_map: Option<&Path>) -> Result<()> {
+    let Some(path) = page_map else {
+        return Ok(());
+    };
+    let text = fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+    let map = PageMap::from_json(&text)
+        .map_err(anyhow::Error::msg)
+        .with_context(|| format!("bad page map {}", path.display()))?;
+    map.apply(model);
+    Ok(())
 }
 
 pub fn file_name(path: &Path) -> String {
