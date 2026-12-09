@@ -1,0 +1,24 @@
+[package]
+name = "bookworm-xmp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Reads the XMP metadata of InDesign documents, templates and IDML packages without InDesign"
+publish = false
+
+[dependencies]
+# Same pin as bookworm-convert; keep the two in step.
+indd = { git = "https://github.com/storytold/indd-utils", rev = "368a72e486749bf9689857d6fdc85292ebe017aa", version = "0.1.0" }
+memchr = "2.8.4"
+quick-xml = "0.41.0"
+serde = { version = "1.0.230", features = ["derive"] }
+thiserror = "2.0.21"
+zip = { version = "7.3.0", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+serde_json = "1.0.157"
+
+[lints]
+workspace = true

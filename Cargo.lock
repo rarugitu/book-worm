@@ -102,6 +102,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bookworm-xmp"
+version = "0.1.0"
+dependencies = [
+ "indd",
+ "memchr",
+ "quick-xml",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "zip",
+]
+
+[[package]]
 name = "bstr"
 version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
