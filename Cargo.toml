@@ -9,6 +9,11 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/rarugitu/book-worm"
 rust-version = "1.85"
 
+[workspace.dependencies]
+# indd-utils, pinned once for every crate that uses it. Update
+# bookworm-convert's INDD_UTILS_REVISION with it.
+indd = { git = "https://github.com/storytold/indd-utils", rev = "368a72e486749bf9689857d6fdc85292ebe017aa", version = "0.1.0" }
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 

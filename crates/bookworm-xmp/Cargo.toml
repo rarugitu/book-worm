@@ -9,8 +9,7 @@ description = "Reads the XMP metadata of InDesign documents, templates and IDML 
 publish = false
 
 [dependencies]
-# Same pin as bookworm-convert; keep the two in step.
-indd = { git = "https://github.com/storytold/indd-utils", rev = "368a72e486749bf9689857d6fdc85292ebe017aa", version = "0.1.0" }
+indd.workspace = true
 memchr = "2.8.4"
 quick-xml = "0.41.0"
 serde = { version = "1.0.230", features = ["derive"] }

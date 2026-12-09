@@ -12,7 +12,8 @@ pub mod quality;
 pub mod report;
 
 pub use diff::{
-    Change, DiffOptions, DocumentDiff, Location, Place, Segment, StoryDiff, StoryStatus, Summary, diff_models,
+    Change, ChangeClass, DiffOptions, DocumentDiff, Location, Place, Segment, StoryDiff, StoryStatus, Summary,
+    diff_models,
 };
 pub use model::{Extractor, ExtractorKind, Paragraph, ParagraphKind, Story, TextModel};
 pub use report::Labels;
