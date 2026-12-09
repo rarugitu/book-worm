@@ -3,6 +3,7 @@
 //! library crates; this tool is for development, spikes and scripting.
 
 mod check;
+mod info;
 mod load;
 mod s4;
 mod scan;
@@ -109,6 +110,15 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Show what a file is, the InDesign version that saved it, and its XMP
+    /// metadata: document and instance IDs, dates and linked files. Reads
+    /// .indd, .indt and .idml files.
+    Info {
+        file: PathBuf,
+        /// Print JSON instead.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn main() -> Result<()> {
@@ -211,6 +221,14 @@ fn main() -> Result<()> {
             }
         }
         Command::Scan { folder, exclude, json } => scan::run(&folder, exclude, json)?,
+        Command::Info { file, json } => {
+            let info = info::info(&file)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&info)?);
+            } else {
+                print!("{}", info::text(&info));
+            }
+        }
     }
     Ok(())
 }

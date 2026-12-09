@@ -91,6 +91,7 @@ dependencies = [
  "bookworm-core",
  "bookworm-idml",
  "bookworm-project",
+ "bookworm-xmp",
  "clap",
  "serde",
  "serde_json",
@@ -137,6 +138,19 @@ dependencies = [
  "tempfile",
  "thiserror",
  "unicode-normalization",
+]
+
+[[package]]
+name = "bookworm-xmp"
+version = "0.1.0"
+dependencies = [
+ "indd",
+ "memchr",
+ "quick-xml",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "zip",
 ]
 
 [[package]]
