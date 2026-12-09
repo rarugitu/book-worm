@@ -5,6 +5,7 @@
 mod check;
 mod info;
 mod load;
+mod s3;
 mod s4;
 mod scan;
 
@@ -119,6 +120,28 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Spike S3: replay version sequences as daily snapshots into a history
+    /// repository, measure its growth, push each snapshot to a bare remote
+    /// in a temporary folder and restore every version. FOLDER holds
+    /// <book>/<version>/ folders, versions in name order.
+    CheckStorage {
+        /// Folder of books. Leave out with --synthetic.
+        #[arg(required_unless_present = "synthetic")]
+        folder: Option<PathBuf>,
+        /// Use built-in generated sequences instead: 20 MiB documents edited
+        /// in place, with shifting insertions and with appends.
+        #[arg(long, conflicts_with = "folder")]
+        synthetic: bool,
+        /// Also write the full results as JSON to this file.
+        #[arg(long, value_name = "FILE")]
+        json: Option<PathBuf>,
+        /// FastCDC chunk sizes in KiB: minimum, average and maximum.
+        #[arg(long, value_name = "MIN,AVG,MAX", default_value = "16,64,256", value_parser = s3::parse_chunks)]
+        chunks: bookworm_store::ChunkConfig,
+        /// Keep the replayed repositories in this folder for inspection.
+        #[arg(long, value_name = "FOLDER")]
+        keep: Option<PathBuf>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -227,6 +250,26 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&info)?);
             } else {
                 print!("{}", info::text(&info));
+            }
+        }
+        Command::CheckStorage {
+            folder,
+            synthetic,
+            json,
+            chunks,
+            keep,
+        } => {
+            let books = match folder {
+                Some(folder) if !synthetic => s3::books_from_folder(&folder)?,
+                _ => s3::synthetic_books(s3::Scale::FULL),
+            };
+            let run = s3::check(books, &s3::Options { chunking: chunks, keep })?;
+            print!("{}", s3::markdown(&run));
+            if let Some(target) = json {
+                write_output(&target, &serde_json::to_string_pretty(&run)?)?;
+            }
+            if !run.passed() {
+                std::process::exit(1);
             }
         }
     }
