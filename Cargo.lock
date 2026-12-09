@@ -81,6 +81,7 @@ dependencies = [
  "bookworm-convert",
  "bookworm-core",
  "bookworm-idml",
+ "bookworm-store",
  "clap",
  "serde",
  "serde_json",
