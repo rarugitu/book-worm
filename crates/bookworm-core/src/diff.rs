@@ -852,6 +852,12 @@ fn word_diff(old: &str, new: &str, options: DiffOptions) -> Option<WordDiff> {
     if !parts.iter().any(|p| matches!(p, Part::Changed { .. })) {
         return None;
     }
+    // With punctuation ignored, units are words and spaces. If no word
+    // changed, only a space next to a dropped mark did ("Ala,ma" against
+    // "Ala, ma"): a punctuation change, which the option hides.
+    if options.ignore_punctuation && result.inserted + result.deleted == 0 {
+        return None;
+    }
 
     for part in absorb_short_equalities(parts) {
         match part {
@@ -1385,6 +1391,30 @@ mod tests {
             vec![("-", "stary".to_string()), ("+", "młody".to_string())]
         );
         assert_eq!(reassemble(change).1, "— Tak! rzekł młody kowal.");
+    }
+
+    #[test]
+    fn ignored_punctuation_hides_the_spaces_next_to_it() {
+        let ignoring = DiffOptions {
+            ignore_punctuation: true,
+        };
+        let changes = |old: &str, new: &str| {
+            let (old, new) = (model(vec![story("u1", &[old])]), model(vec![story("u1", &[new])]));
+            diff_models(&old, &new, ignoring).summary
+        };
+        // Spacing around a mark is punctuation.
+        assert_eq!(changes("Ala,ma", "Ala, ma"), Summary::default());
+        assert_eq!(
+            changes("Szedł tak—nie inaczej.", "Szedł tak — nie inaczej."),
+            Summary::default()
+        );
+        assert_eq!(
+            changes("Ala,ma kota i psa, a Ola nie ma.", "Ala, ma kota i psa, a Ola nie ma."),
+            Summary::default()
+        );
+        // Words glued together or pulled apart are not.
+        let joined = changes("Wysłał e-mail.", "Wysłał email.");
+        assert_eq!((joined.words_inserted, joined.words_deleted), (1, 2));
     }
 
     #[test]

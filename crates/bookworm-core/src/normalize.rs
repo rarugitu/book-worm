@@ -65,15 +65,16 @@ pub fn word_count(text: &str) -> usize {
     text.unicode_words().count()
 }
 
-/// The text without punctuation, with spaces collapsed: the comparison key
-/// when punctuation changes are ignored (RP-4).
+/// The text without punctuation: its words, one space apart. This is the
+/// comparison key when punctuation changes are ignored (RP-4).
+///
+/// Punctuation separates words as a space does, so "tak—nie" and "tak —
+/// nie" compare equal, while "e-mail" and "email" do not: their words
+/// differ.
 pub fn without_punctuation(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for token in tokens(text) {
-        if is_punctuation(token) {
-            continue;
-        }
-        if token.chars().all(char::is_whitespace) {
+        if is_punctuation(token) || token.chars().all(char::is_whitespace) {
             if !out.is_empty() && !out.ends_with(' ') {
                 out.push(' ');
             }
@@ -260,6 +261,15 @@ mod tests {
         assert_eq!(without_punctuation("Ala, ma kota."), "Ala ma kota");
         assert_eq!(without_punctuation("Ala ma kota"), "Ala ma kota");
         assert_eq!(without_punctuation("— Tak — rzekł."), "Tak rzekł");
+    }
+
+    #[test]
+    fn punctuation_between_words_separates_them() {
+        assert_eq!(without_punctuation("tak—nie"), "tak nie");
+        assert_eq!(without_punctuation("Ala,ma"), without_punctuation("Ala, ma"));
+        assert_ne!(without_punctuation("e-mail"), without_punctuation("email"));
+        // Marks inside a word token stay: UAX #29 keeps "e.g" and "3.14" whole.
+        assert_eq!(without_punctuation("e.g. 3.14"), "e.g 3.14");
     }
 
     /// The sentences of `text`, without their trailing spaces.
