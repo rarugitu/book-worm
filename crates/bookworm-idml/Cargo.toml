@@ -1,0 +1,19 @@
+[package]
+name = "bookworm-idml"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Reads the text of IDML packages in reading order"
+publish = false
+
+[dependencies]
+bookworm-core = { version = "0.1.0", path = "../bookworm-core" }
+quick-xml = "0.41.0"
+thiserror = "2.0.21"
+zip = { version = "7.3.0", default-features = false, features = ["deflate"] }
+
+[lints]
+workspace = true
+
