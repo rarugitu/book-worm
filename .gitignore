@@ -1,0 +1,18 @@
+# Build output
+/target/
+/agent/.build/
+/agent/.swiftpm/
+node_modules/
+
+# Real InDesign books and other test material: never committed (PRD D4).
+# Put the corpus in corpus/ next to this file; see prd/plan.md.
+/corpus/
+
+# Spike output
+/spike-output/
+
+# Editors and systems
+.DS_Store
+.idea/
+.vscode/
+*.swp

@@ -1,0 +1,4 @@
+# Fetch git dependencies (indd-utils) with the git command line, which honours
+# the same proxy and credential setup as `git` itself.
+[net]
+git-fetch-with-cli = true
