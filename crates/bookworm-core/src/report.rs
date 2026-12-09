@@ -7,7 +7,9 @@ use serde::Serialize;
 use crate::diff::{Change, DocumentDiff, Location, Place, Segment, StoryDiff, StoryStatus, Summary};
 use crate::model::{Extractor, ParagraphKind};
 
-/// Format identifier written into JSON reports.
+/// Format identifier written into JSON reports. A format can gain fields,
+/// such as the sentence counts, so readers must skip fields they do not
+/// know. A breaking change gets a new number (plan decision 7).
 pub const JSON_FORMAT: &str = "bookworm.diff/1";
 
 /// Names shown for the two versions, such as file names or version labels.
@@ -96,6 +98,10 @@ pub fn markdown(diff: &DocumentDiff, labels: Labels<'_>) -> String {
     out.push_str(&format!(
         "- Words: {} inserted, {} deleted\n",
         s.words_inserted, s.words_deleted
+    ));
+    out.push_str(&format!(
+        "- Sentences: {} inserted, {} deleted, {} changed\n",
+        s.sentences_inserted, s.sentences_deleted, s.sentences_modified
     ));
 
     for story in &diff.stories {
@@ -544,5 +550,64 @@ mod tests {
         assert_eq!(value["format"], JSON_FORMAT);
         assert_eq!(value["old"]["label"], "a");
         assert_eq!(value["new"]["extractor"]["kind"], "idml");
+    }
+
+    #[test]
+    fn summary_counts_sentences() {
+        let old = model(&["Pierwszy akapit.", "Ala ma kota."]);
+        let new = model(&["Pierwszy akapit.", "Ala ma psa. Zrobiło się zimno."]);
+        let d = diff_models(&old, &new, DiffOptions::default());
+        let md = markdown(&d, Labels { old: "a", new: "b" });
+        assert!(
+            md.contains("- Words: 4 inserted, 1 deleted\n- Sentences: 1 inserted, 0 deleted, 1 changed\n"),
+            "{md}"
+        );
+    }
+
+    #[test]
+    fn json_report_only_adds_fields() {
+        let old = model(&["Ala ma kota.", "Drugi akapit tutaj."]);
+        let new = model(&["Ala, ma kota.", "Drugi akapit tutaj. Nowe zdanie."]);
+        let d = diff_models(&old, &new, DiffOptions::default());
+        let value: serde_json::Value = serde_json::from_str(&json(&d, Labels { old: "a", new: "b" })).unwrap();
+        for key in [
+            "stories_changed",
+            "stories_added",
+            "stories_removed",
+            "paragraphs_inserted",
+            "paragraphs_deleted",
+            "paragraphs_modified",
+            "paragraphs_moved",
+            "paragraphs_split",
+            "paragraphs_joined",
+            "words_inserted",
+            "words_deleted",
+            "sentences_inserted",
+            "sentences_deleted",
+            "sentences_modified",
+        ] {
+            assert!(value["summary"][key].is_u64(), "summary.{key}");
+            assert_eq!(value["stories"][0]["summary"][key], value["summary"][key], "{key}");
+        }
+        let story = &value["stories"][0];
+        for key in ["id", "status", "excerpt", "first_page", "changes"] {
+            assert!(!story[key].is_null(), "story.{key}");
+        }
+        let first = &story["changes"][0];
+        for key in [
+            "kind",
+            "old_paragraph",
+            "paragraph",
+            "place",
+            "segments",
+            "words_inserted",
+            "words_deleted",
+        ] {
+            assert!(!first[key].is_null(), "change.{key}");
+        }
+        assert_eq!(first["sentences_modified"], 1);
+        let second = &story["changes"][1];
+        assert_eq!(second["sentences_inserted"], 1);
+        assert_eq!(second["sentences_modified"], 0);
     }
 }

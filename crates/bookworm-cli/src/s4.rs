@@ -1,16 +1,17 @@
 //! Spike S4: does the diff match what a proofreader sees?
 //!
 //! Scores the diff against annotated pairs: word-level precision and
-//! recall, plus moved, split and joined paragraphs. Pairs come from a
-//! folder (one sub-folder per pair: `old.idml` or `old.indd`, `new.*` and
-//! `expected.json`) or from the built-in synthetic scenarios, which edit a
-//! generated chapter the way an editor would.
+//! recall, plus moved, split and joined paragraphs, and, where annotated,
+//! sentence counts. Pairs come from a folder (one sub-folder per pair:
+//! `old.idml` or `old.indd`, `new.*` and `expected.json`) or from the
+//! built-in synthetic scenarios, which edit a generated chapter the way
+//! an editor would.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use bookworm_core::quality::{Annotation, Score, WordChanges, score};
+use bookworm_core::quality::{Annotation, Score, SentenceCounts, WordChanges, score};
 use bookworm_core::report::{self, Labels, escape_inline};
 use bookworm_core::{DiffOptions, DocumentDiff, diff_models};
 use bookworm_idml::synthetic::{IdmlBuilder, escape};
@@ -41,6 +42,11 @@ pub struct PairResult {
     pub recall: f64,
     /// Moved, split and joined paragraphs as annotated.
     pub structure_ok: bool,
+    /// Sentences inserted, deleted and modified, as reported.
+    pub sentences: SentenceCounts,
+    /// Sentence counts as annotated, when they are.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sentences_ok: Option<bool>,
     /// For punctuation-only pairs: shown by default, hidden on request.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub punctuation_ok: Option<bool>,
@@ -60,6 +66,8 @@ pub fn evaluate(pair: &Pair) -> (PairResult, Option<DocumentDiff>) {
         precision: 0.0,
         recall: 0.0,
         structure_ok: false,
+        sentences: SentenceCounts::default(),
+        sentences_ok: None,
         punctuation_ok: None,
         unchanged_ok: None,
         passed: false,
@@ -83,6 +91,8 @@ pub fn evaluate(pair: &Pair) -> (PairResult, Option<DocumentDiff>) {
     result.structure_ok = s.paragraphs_moved == pair.expected.moved
         && s.paragraphs_split == pair.expected.split
         && s.paragraphs_joined == pair.expected.joined;
+    result.sentences = SentenceCounts::from(s);
+    result.sentences_ok = pair.expected.sentences.map(|expected| expected == result.sentences);
     if pair.punctuation_only {
         let ignoring = diff_models(
             &old.model,
@@ -102,6 +112,7 @@ pub fn evaluate(pair: &Pair) -> (PairResult, Option<DocumentDiff>) {
     result.passed = result.precision >= TARGET
         && result.recall >= TARGET
         && result.structure_ok
+        && result.sentences_ok != Some(false)
         && result.punctuation_ok != Some(false)
         && result.unchanged_ok != Some(false);
     (result, Some(diff))
@@ -188,10 +199,11 @@ pub fn markdown(results: &[PairResult]) -> String {
         total.matched,
         TARGET * 100.0
     ));
-    out.push_str(
-        "| Pair | Edit | Expected | Reported | Precision | Recall | Moves, splits, joins | Other check | Result |\n",
-    );
-    out.push_str("|---|---|---:|---:|---:|---:|---|---|---|\n");
+    out.push_str(concat!(
+        "| Pair | Edit | Expected | Reported | Precision | Recall ",
+        "| Moves, splits, joins | Sentences | Other check | Result |\n",
+    ));
+    out.push_str("|---|---|---:|---:|---:|---:|---|---|---|---|\n");
     for r in results {
         let other = match (r.punctuation_ok, r.unchanged_ok, &r.error) {
             (_, _, Some(error)) => format!("error: {}", escape_inline(error)),
@@ -199,8 +211,16 @@ pub fn markdown(results: &[PairResult]) -> String {
             (_, Some(ok), _) => format!("no changes reported: {}", yes_no(ok)),
             _ => String::new(),
         };
+        let counts = match r.sentences_ok {
+            None => String::new(),
+            Some(false) => format!(
+                "differs: {} inserted, {} deleted, {} changed",
+                r.sentences.inserted, r.sentences.deleted, r.sentences.modified
+            ),
+            Some(true) => "as annotated".to_string(),
+        };
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {:.1}% | {:.1}% | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {:.1}% | {:.1}% | {} | {} | {} | {} |\n",
             escape_inline(&r.name),
             escape_inline(&r.note),
             r.score.expected,
@@ -208,6 +228,7 @@ pub fn markdown(results: &[PairResult]) -> String {
             r.precision * 100.0,
             r.recall * 100.0,
             if r.structure_ok { "as annotated" } else { "differs" },
+            counts,
             other,
             if r.passed { "pass" } else { "**fail**" }
         ));
@@ -376,10 +397,18 @@ fn reflowed(paragraph: &str) -> String {
     )
 }
 
-fn annotation(note: &str, inserted: &[&str], deleted: &[&str]) -> Annotation {
+/// The words a proofreader marks, and the sentences inserted, deleted and
+/// modified.
+fn annotation(note: &str, inserted: &[&str], deleted: &[&str], sentences: [usize; 3]) -> Annotation {
+    let [sentences_inserted, sentences_deleted, sentences_modified] = sentences;
     Annotation {
         inserted: inserted.iter().map(|s| s.to_string()).collect(),
         deleted: deleted.iter().map(|s| s.to_string()).collect(),
+        sentences: Some(SentenceCounts::new(
+            sentences_inserted,
+            sentences_deleted,
+            sentences_modified,
+        )),
         note: note.to_string(),
         ..Annotation::default()
     }
@@ -406,7 +435,7 @@ pub fn synthetic_pairs() -> Vec<Pair> {
         "01-typo",
         &old,
         &base,
-        annotation("misspelt word corrected", &["stację"], &["stacje"]),
+        annotation("misspelt word corrected", &["stację"], &["stacje"], [0, 0, 1]),
     ));
 
     let mut new = base.clone();
@@ -415,7 +444,7 @@ pub fn synthetic_pairs() -> Vec<Pair> {
         "02-word-inserted",
         &base,
         &new,
-        annotation("word inserted", &["kręta"], &[]),
+        annotation("word inserted", &["kręta"], &[], [0, 0, 1]),
     ));
 
     let mut new = base.clone();
@@ -424,7 +453,7 @@ pub fn synthetic_pairs() -> Vec<Pair> {
         "03-word-deleted",
         &base,
         &new,
-        annotation("word deleted", &[], &["niemal"]),
+        annotation("word deleted", &[], &["niemal"], [0, 0, 1]),
     ));
 
     let mut new = base.clone();
@@ -433,7 +462,7 @@ pub fn synthetic_pairs() -> Vec<Pair> {
         "04-sentence-added",
         &base,
         &new,
-        annotation("sentence added", &["Zrobiło się zimno"], &[]),
+        annotation("sentence added", &["Zrobiło się zimno"], &[], [1, 0, 0]),
     ));
 
     let mut new = base.clone();
@@ -446,12 +475,13 @@ pub fn synthetic_pairs() -> Vec<Pair> {
             "half a sentence rewritten",
             &["szukając znajomej twarzy"],
             &["poprawiła plecak", "za kimś znajomym"],
+            [0, 0, 1],
         ),
     ));
 
     let mut new = base.clone();
     new.body.swap(4, 5);
-    let mut expected = annotation("paragraph moved", &[], &[]);
+    let mut expected = annotation("paragraph moved", &[], &[], [0, 0, 0]);
     expected.moved = 1;
     pairs.push(pair("06-paragraph-moved", &base, &new, expected));
 
@@ -460,14 +490,14 @@ pub fn synthetic_pairs() -> Vec<Pair> {
     new.body
         .insert(4, "Wiatr niósł zapach żywicy i dymu z pobliskich domów.".to_string());
     new.footnote_in = 4;
-    let mut expected = annotation("paragraph split in two", &[], &[]);
+    let mut expected = annotation("paragraph split in two", &[], &[], [0, 0, 0]);
     expected.split = 1;
     pairs.push(pair("07-paragraph-split", &base, &new, expected));
 
     let mut new = base.clone();
     let last = new.body.pop().expect("body paragraphs");
     new.body[4] = format!("{} {last}", new.body[4]);
-    let mut expected = annotation("two paragraphs joined", &[], &[]);
+    let mut expected = annotation("two paragraphs joined", &[], &[], [0, 0, 0]);
     expected.joined = 1;
     pairs.push(pair("08-paragraphs-joined", &base, &new, expected));
 
@@ -477,7 +507,7 @@ pub fn synthetic_pairs() -> Vec<Pair> {
         "09-footnote-edited",
         &base,
         &new,
-        annotation("word changed in a footnote", &["działa"], &["istnieje"]),
+        annotation("word changed in a footnote", &["działa"], &["istnieje"], [0, 0, 1]),
     ));
 
     let mut old = base.clone();
@@ -493,6 +523,7 @@ pub fn synthetic_pairs() -> Vec<Pair> {
                 "This chapter was first printed in a regional magazine and revised for the book.",
             ],
             &[],
+            [2, 0, 0],
         ),
     ));
 
@@ -506,6 +537,8 @@ pub fn synthetic_pairs() -> Vec<Pair> {
             "caption removed",
             &[],
             &["Fig. 1. The railway station at dusk, around 1930."],
+            // The figure label "Fig. 1." counts as a sentence of its own.
+            [0, 2, 0],
         ),
     ));
 
@@ -522,6 +555,7 @@ pub fn synthetic_pairs() -> Vec<Pair> {
             "English sentence revised",
             &["appeared", "was", "this"],
             &["was", "printed", "the"],
+            [0, 0, 1],
         ),
     ));
 
@@ -532,7 +566,7 @@ pub fn synthetic_pairs() -> Vec<Pair> {
         "13-punctuation-only",
         &base,
         &new,
-        annotation("comma to semicolon, comma to dash", &[], &[]),
+        annotation("comma to semicolon, comma to dash", &[], &[], [0, 0, 2]),
     );
     punctuation.punctuation_only = true;
     pairs.push(punctuation);
@@ -543,7 +577,12 @@ pub fn synthetic_pairs() -> Vec<Pair> {
         "14-tracked-change",
         &base,
         &new,
-        annotation("word replaced with Track Changes on", &["kamienista"], &["stroma"]),
+        annotation(
+            "word replaced with Track Changes on",
+            &["kamienista"],
+            &["stroma"],
+            [0, 0, 1],
+        ),
     ));
 
     let mut new = base.clone();
@@ -557,6 +596,7 @@ pub fn synthetic_pairs() -> Vec<Pair> {
             "text moved to a new frame (new story ID) and edited",
             &["późnym wieczorem"],
             &["tuż po zmroku"],
+            [0, 0, 1],
         ),
     ));
 
@@ -571,6 +611,7 @@ pub fn synthetic_pairs() -> Vec<Pair> {
             "layout only: frames, threads, soft hyphens, no-break spaces, style ranges, master page",
             &[],
             &[],
+            [0, 0, 0],
         ),
     ));
 
@@ -601,6 +642,7 @@ pub fn synthetic_pairs() -> Vec<Pair> {
                 "this",
             ],
             &["stacje", "niemal", "istnieje", "was", "printed", "the"],
+            [1, 0, 4],
         ),
     ));
 
