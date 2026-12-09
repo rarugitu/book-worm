@@ -1,0 +1,25 @@
+[package]
+name = "bookworm-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "BookWorm command line: text extraction, text diffs and converter checks"
+publish = false
+
+[[bin]]
+name = "bookworm"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0.105"
+bookworm-convert = { version = "0.1.0", path = "../bookworm-convert" }
+bookworm-core = { version = "0.1.0", path = "../bookworm-core" }
+bookworm-idml = { version = "0.1.0", path = "../bookworm-idml" }
+clap = { version = "4.6.10", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
+[lints]
+workspace = true

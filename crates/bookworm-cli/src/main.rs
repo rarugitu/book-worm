@@ -1,0 +1,200 @@
+//! `bookworm`: BookWorm's command line for text extraction, text diffs and
+//! converter checks. The Mac app's agent does the same work through the
+//! library crates; this tool is for development, spikes and scripting.
+
+mod check;
+mod load;
+mod s4;
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use bookworm_core::report::{self, Labels};
+use bookworm_core::{DiffOptions, diff_models};
+use clap::{Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(
+    name = "bookworm",
+    version,
+    about = "Text extraction and text diffs for InDesign files"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Print a file's canonical text: one paragraph per line, stories in
+    /// reading order. Reads .idml, .indd and .indt files.
+    Text {
+        file: PathBuf,
+        /// Print the text model as JSON instead.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Compare the text of two versions (.idml, .indd or .indt).
+    Diff {
+        old: PathBuf,
+        new: PathBuf,
+        /// Write the Markdown report to this file ("-" for standard output).
+        /// Without --markdown or --json, Markdown goes to standard output.
+        #[arg(long, value_name = "FILE")]
+        markdown: Option<PathBuf>,
+        /// Write the JSON report to this file ("-" for standard output).
+        #[arg(long, value_name = "FILE")]
+        json: Option<PathBuf>,
+        /// Hide changes to punctuation alone.
+        #[arg(long)]
+        ignore_punctuation: bool,
+    },
+    /// Convert an .indd or .indt file to IDML without InDesign.
+    Convert {
+        file: PathBuf,
+        /// Where to write the IDML; defaults to the input with .idml.
+        #[arg(short, long, value_name = "FILE")]
+        output: Option<PathBuf>,
+        /// Replace the output file if it exists.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Spike S1: convert every .indd and .indt file under a folder and,
+    /// where InDesign's own IDML export sits next to it (same name, .idml),
+    /// compare the two texts.
+    CheckConverter {
+        folder: PathBuf,
+        /// Also write the full results as JSON to this file.
+        #[arg(long, value_name = "FILE")]
+        json: Option<PathBuf>,
+    },
+    /// Spike S4: score the diff against annotated pairs. A pair is a
+    /// sub-folder with old.idml (or .indd), new.idml and expected.json.
+    CheckDiff {
+        /// Folder of pairs. Leave out with --synthetic.
+        #[arg(required_unless_present = "synthetic")]
+        folder: Option<PathBuf>,
+        /// Use the built-in scenarios instead: edits to a generated chapter.
+        #[arg(long, conflicts_with = "folder")]
+        synthetic: bool,
+        /// Also write each pair, its annotation and its report to this folder.
+        #[arg(long, value_name = "FOLDER")]
+        write: Option<PathBuf>,
+        /// Also write the full results as JSON to this file.
+        #[arg(long, value_name = "FILE")]
+        json: Option<PathBuf>,
+    },
+}
+
+fn main() -> Result<()> {
+    match Cli::parse().command {
+        Command::Text { file, json } => {
+            let loaded = load::load_text(&file)?;
+            load::print_warnings(&loaded.warnings);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&loaded.model)?);
+            } else {
+                print!("{}", loaded.model.canonical_text());
+            }
+        }
+        Command::Diff {
+            old,
+            new,
+            markdown,
+            json,
+            ignore_punctuation,
+        } => {
+            let old_text = load::load_text(&old)?;
+            let new_text = load::load_text(&new)?;
+            load::print_warnings(&old_text.warnings);
+            load::print_warnings(&new_text.warnings);
+            let diff = diff_models(&old_text.model, &new_text.model, DiffOptions { ignore_punctuation });
+            let (old_label, new_label) = (load::file_name(&old), load::file_name(&new));
+            let labels = Labels {
+                old: &old_label,
+                new: &new_label,
+            };
+            let markdown = match (&markdown, &json) {
+                (None, None) => Some(PathBuf::from("-")),
+                _ => markdown,
+            };
+            if let Some(target) = markdown {
+                write_output(&target, &report::markdown(&diff, labels))?;
+            }
+            if let Some(target) = json {
+                write_output(&target, &report::json(&diff, labels))?;
+            }
+            let s = &diff.summary;
+            eprintln!(
+                "{} paragraphs inserted, {} deleted, {} changed, {} moved; {} words inserted, {} deleted",
+                s.paragraphs_inserted,
+                s.paragraphs_deleted,
+                s.paragraphs_modified,
+                s.paragraphs_moved,
+                s.words_inserted,
+                s.words_deleted
+            );
+        }
+        Command::Convert { file, output, force } => {
+            let output = output.unwrap_or_else(|| file.with_extension("idml"));
+            if output.exists() && !force {
+                bail!("{} exists; pass --force to replace it", output.display());
+            }
+            let bytes = fs::read(&file).with_context(|| format!("cannot read {}", file.display()))?;
+            let converted = bookworm_convert::convert(&bytes, &load::file_name(&file))?;
+            load::print_warnings(&converted.warnings);
+            fs::write(&output, &converted.idml).with_context(|| format!("cannot write {}", output.display()))?;
+            eprintln!(
+                "wrote {} ({} bytes, {} warnings)",
+                output.display(),
+                converted.idml.len(),
+                converted.warnings.len()
+            );
+        }
+        Command::CheckDiff {
+            folder,
+            synthetic,
+            write,
+            json,
+        } => {
+            let pairs = match folder {
+                Some(folder) if !synthetic => s4::pairs_from_folder(&folder)?,
+                _ => s4::synthetic_pairs(),
+            };
+            let results: Vec<s4::PairResult> = pairs.iter().map(|p| s4::evaluate(p).0).collect();
+            print!("{}", s4::markdown(&results));
+            if let Some(target) = write {
+                s4::write_pairs(&pairs, &target)?;
+            }
+            if let Some(target) = json {
+                write_output(&target, &serde_json::to_string_pretty(&results)?)?;
+            }
+            if results.iter().any(|r| !r.passed) {
+                std::process::exit(1);
+            }
+        }
+        Command::CheckConverter { folder, json } => {
+            let results = check::check_folder(&folder)?;
+            print!("{}", check::markdown(&results));
+            if let Some(target) = json {
+                write_output(&target, &serde_json::to_string_pretty(&results)?)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Writes text to a file, or to standard output for "-".
+fn write_output(target: &Path, text: &str) -> Result<()> {
+    if target.as_os_str() == "-" {
+        let mut stdout = std::io::stdout().lock();
+        stdout.write_all(text.as_bytes())?;
+        if !text.ends_with('\n') {
+            stdout.write_all(b"\n")?;
+        }
+        return Ok(());
+    }
+    fs::write(target, text).with_context(|| format!("cannot write {}", target.display()))
+}

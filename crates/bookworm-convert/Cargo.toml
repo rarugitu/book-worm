@@ -1,0 +1,17 @@
+[package]
+name = "bookworm-convert"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Converts InDesign .indd and .indt files to IDML without InDesign, on indd-utils"
+publish = false
+
+[dependencies]
+bookworm-core = { version = "0.1.0", path = "../bookworm-core" }
+indd = { git = "https://github.com/storytold/indd-utils", rev = "368a72e486749bf9689857d6fdc85292ebe017aa", version = "0.1.0" }
+thiserror = "2.0.21"
+
+[lints]
+workspace = true
