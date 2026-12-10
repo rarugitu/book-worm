@@ -22,6 +22,9 @@ A server with sign-in, web diffs and review comments is planned for v2.
 | `crates/bookworm-core` | The text model, canonical text, the diff engine, Markdown and JSON reports, page maps |
 | `crates/bookworm-idml` | Reads IDML: stories in reading order, footnotes, tables, master pages |
 | `crates/bookworm-convert` | Converts `.indd` and `.indt` to IDML with `indd-utils` |
+| `crates/bookworm-xmp` | Reads the XMP metadata of InDesign files: IDs, dates, version, linked files |
+| `crates/bookworm-project` | Finds a project's files, keeps its settings, detects changes and stages copies |
+| `crates/bookworm-store` | Keeps each project's history: snapshots in git, files as deduplicated chunks, exact restore |
 | `crates/bookworm-cli` | The `bookworm` command |
 | `plugin/` | The InDesign UXP plugin, in JavaScript |
 | `agent/` | The macOS menu-bar app, in Swift (a skeleton so far) |
@@ -31,12 +34,12 @@ A server with sign-in, web diffs and review comments is planned for v2.
 
 You need:
 
-- Rust 1.85 or later.
+- Rust 1.95 or later.
 - Node.js 22 or later, for the plugin's tests.
 - For the agent: macOS 14 or later, with Xcode 15 or later.
 
 ```sh
-cargo test --workspace                  # Rust: core, IDML reader, converter, CLI
+cargo test --workspace                  # Rust: every crate
 node --test "plugin/test/*.test.js"     # plugin, with InDesign and UXP faked
 swift test --package-path agent         # agent (macOS only)
 cargo install --path crates/bookworm-cli
@@ -52,9 +55,11 @@ bookworm diff old.indd new.indd > changes.md  # what changed, as Markdown
 bookworm diff old.idml new.idml --markdown changes.md --json changes.json
 bookworm diff old.idml new.idml --ignore-punctuation
 bookworm convert chapter.indd -o chapter.idml # IDML without InDesign
+bookworm info chapter.indd                    # InDesign version, XMP IDs and dates, linked files
+bookworm scan ~/Books/Novel                   # the files a project in this folder would track
 ```
 
-`text` and `diff` read `.idml`, `.indd` and `.indt` files. Book files (`.indb`) are not supported yet. Two more commands run feasibility spikes: `check-converter` (S1) and `check-diff` (S4). See [prd/spikes/](prd/spikes/).
+`text` and `diff` read `.idml`, `.indd` and `.indt` files. Book files (`.indb`) are not supported yet. Three more commands run feasibility spikes: `check-converter` (S1), `check-storage` (S3) and `check-diff` (S4). See [prd/spikes/](prd/spikes/).
 
 ## Licence
 

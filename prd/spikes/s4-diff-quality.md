@@ -101,5 +101,15 @@ And for pair 07, a split:
 - Known limits of the current engine, to watch on real pairs:
   - Moves are found only for identical paragraphs of at least 3 words; a moved and edited paragraph shows as deleted and inserted.
   - A paragraph split into more than about four parts may show as changed, not split.
-  - Changes are not yet classed as wording, punctuation or whitespace (DF-13). Whitespace-only changes are always hidden, and `--ignore-punctuation` hides punctuation-only changes.
-  - Sentence counts (DF-7) are not reported yet; the totals count paragraphs and words.
+  - Changes are classed as wording or punctuation (DF-13), but not as whitespace: canonical text collapses whitespace, so whitespace-only changes are always hidden.
+  - Sentence counts (DF-7) use Unicode sentence boundaries, with fixes for a few abbreviations, ellipses and dialogue dashes. Some cases still split in the wrong place, such as "W 1990 r. Polska" and "godz. 12.30".
+
+## Run 2 — 2026-12-09, synthetic suite with sentences and classes
+
+The engine now counts sentences (DF-7) and classes changes as wording or punctuation (DF-13), and the suite checks both. The word results are unchanged: 17 of 17 pairs pass, and precision and recall are both 100.0% on 71 word changes. Pair 13 now reads:
+
+> _Paragraph 2 · punctuation changed_
+>
+> Pociąg przyjechał na stację w Zakopanem tuż po ~~zmroku,~~ **zmroku;** a peron był niemal pusty.
+
+Pair 17's summary gains a line: "Sentences: 1 inserted, 0 deleted, 4 changed".
