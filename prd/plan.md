@@ -28,7 +28,7 @@ Spike results are in [spikes/](spikes/).
 | `bookworm` command | Commands `text`, `diff`, `convert`, `info`, `scan`, `check-converter`, `check-diff` and `check-storage` | CV-4, CV-9 |
 | InDesign plugin | Done: the link (WebSocket, with HTTP fallback), export, page map and the snapshot command. Tested with a fake InDesign and a stub agent; not run in InDesign yet | PL-2, PL-3, PL-6, PL-7, PL-8, PL-11 |
 | Agent | A skeleton: a menu-bar app with placeholder actions. It builds and passes its tests on macOS in CI | AG-1 |
-| CI | Linux runs format, lint, tests, the S4 suite and the plugin tests, and checks the code with the oldest supported Rust. macOS runs the Rust tests and the agent's build and tests, on Apple silicon and Intel. On the night of 2026-12-09, GitHub gave no Apple silicon runner to any run, `macos-15` included, so only Intel ran on macOS. A run whose Apple silicon job waits 15 minutes and is cancelled shows as failed | — |
+| CI | Linux runs format, lint, tests, the S4 suite and the plugin tests, and checks the code with the oldest supported Rust. macOS runs the Rust tests and the agent's build and tests, on Apple silicon and Intel. GitHub gave no Apple silicon runner all night on 2026-12-09; from 2026-12-10 both legs pass. When the Apple silicon job waits 15 minutes for a runner and is cancelled, the run shows as failed | — |
 
 Nothing yet connects these parts into a running agent. That is the engine, the first item of M2.
 
