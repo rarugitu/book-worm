@@ -64,7 +64,7 @@ final class EngineLocatorTests: XCTestCase {
 
 final class EngineSupervisorTests: XCTestCase {
     @MainActor
-    func testMissingEngine() {
+    func testMissingEngine() async {
         let harness = EngineHarness()
         harness.engineURL = nil
         harness.supervisor.start()
@@ -74,7 +74,7 @@ final class EngineSupervisorTests: XCTestCase {
     }
 
     @MainActor
-    func testStartsThenRunsOnReady() {
+    func testStartsThenRunsOnReady() async {
         let harness = EngineHarness()
         var states: [EngineState] = []
         harness.supervisor.onStateChange = { states.append($0) }
@@ -91,7 +91,7 @@ final class EngineSupervisorTests: XCTestCase {
     }
 
     @MainActor
-    func testRestartsAfterAnExitWithTheBackoff() {
+    func testRestartsAfterAnExitWithTheBackoff() async {
         let harness = EngineHarness()
         var exits: [Int32] = []
         harness.supervisor.onExit = { exits.append($0) }
@@ -124,7 +124,7 @@ final class EngineSupervisorTests: XCTestCase {
     }
 
     @MainActor
-    func testRestartsWhenTheEngineCannotStart() {
+    func testRestartsWhenTheEngineCannotStart() async {
         let harness = EngineHarness()
         harness.prepare = { transport in
             transport.startError = CocoaError(.fileReadNoPermission)
@@ -142,7 +142,7 @@ final class EngineSupervisorTests: XCTestCase {
     }
 
     @MainActor
-    func testIgnoresAnOldEnginesLateCallbacks() {
+    func testIgnoresAnOldEnginesLateCallbacks() async {
         let harness = EngineHarness()
         harness.supervisor.start()
         let old = harness.engine

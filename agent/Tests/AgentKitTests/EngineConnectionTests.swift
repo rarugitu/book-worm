@@ -123,7 +123,7 @@ final class EngineConnectionTests: XCTestCase {
     }
 
     @MainActor
-    func testPassesEventsOnAndIgnoresStrayLines() throws {
+    func testPassesEventsOnAndIgnoresStrayLines() async throws {
         let (connection, transport) = try makeConnection()
         var events: [EngineEvent] = []
         var logs: [String] = []
@@ -140,7 +140,7 @@ final class EngineConnectionTests: XCTestCase {
     }
 
     @MainActor
-    func testNotifyDoesNotWait() throws {
+    func testNotifyDoesNotWait() async throws {
         let (connection, transport) = try makeConnection()
         try connection.notify("shutdown")
         XCTAssertEqual(transport.sent, [#"{"id":"r1","method":"shutdown"}"#])
