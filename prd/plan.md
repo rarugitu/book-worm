@@ -1,6 +1,6 @@
 # BookWorm — implementation plan
 
-**Started:** 2026-12-09 · **Branch:** `dev` · **Requirements:** [PRD.md](PRD.md), Draft 0.9
+**Started:** 2026-12-09 · **Branch:** `dev` · **Requirements:** [PRD.md](PRD.md), Draft 0.10
 
 This plan covers:
 
@@ -30,7 +30,7 @@ Spike results are in [spikes/](spikes/).
 | Agent | A skeleton: a menu-bar app with placeholder actions. It builds and passes its tests on macOS in CI | AG-1 |
 | CI | Linux runs format, lint, tests, the S4 suite and the plugin tests, and checks the code with the oldest supported Rust. macOS runs the Rust tests and the agent's build and tests, on Apple silicon and Intel. On the night of 2026-12-09, GitHub gave no Apple silicon runner to any run, `macos-15` included, so only Intel ran on macOS. A run whose Apple silicon job waits 15 minutes and is cancelled shows as failed | — |
 
-Nothing yet connects these parts into a running agent. That waits for open decision 1.
+Nothing yet connects these parts into a running agent. That is the engine, the first item of M2.
 
 | Spike | State |
 |---|---|
@@ -121,7 +121,7 @@ Please confirm these, or change them.
 15. **IDs and objects.**
     - Snapshot IDs look like `20261209T080000Z-a1b2c3`: the time, plus six hexadecimal digits that tell apart snapshots taken in the same second.
     - File IDs are chosen by the caller. The S3 tool makes them from paths: a slug of the path plus 8 hexadecimal characters of the path's SHA-256.
-    - Project histories use git's SHA-1 objects, which is libgit2's default. libgit2's SHA-256 support is still marked unstable. Restores are checked by SHA-256 either way (RS-2), so git's object hash does not weaken them.
+    - Project histories use git's SHA-1 objects, which is libgit2's default. libgit2's SHA-256 support is still marked unstable. Restores are checked by SHA-256 either way (RS-2), so git's object hash does not weaken them. The owner confirmed SHA-1 on 2026-12-10.
     - Commits are made by `BookWorm <bookworm@localhost>`.
 16. **Chunks.**
     - FastCDC chunks of 16, 64 and 256 KiB (minimum, average and maximum), fixed for a repository when it is created.
@@ -130,25 +130,19 @@ Please confirm these, or change them.
 18. **Labels** are a separate ref. Editing a label is not atomic with taking a snapshot.
 19. **git's own maintenance is off** in every history (`maintenance.auto`, `gc.auto` and `receive.autoGc`). git starts it in the background after a push, where it can remove files while BookWorm reads the repository. On macOS, S3's tests failed on files that vanished right after a push, most likely for this reason.
 
-## Open decisions
+## Settled with the owner, 2026-12-10
 
-The recommended option comes first.
+These were the open decisions. Each took the recommended option, and the research notes record them as decisions 28 to 31.
 
-1. **How the Swift agent uses the Rust core.**
-   - **A. A helper process (recommended).** The app bundles the `bookworm` binary and starts it as a long-running engine. The engine runs the link server, the schedule, storage and snapshots. It talks to the SwiftUI menu over JSON lines on standard input and output.
-     - A converter crash cannot take the menu down: catching Rust panics does not catch an abort or a stack overflow.
-     - The app and the command line (AG-7) share one engine.
-     - Swift stays a thin interface.
-     - Building needs no foreign-function step.
-   - **B. UniFFI bindings.** The Rust core becomes a library inside the app. Calls stay in-process and types are shared, but a crash takes the app down, and every build needs a universal framework.
-2. **Where the link server lives.** This follows from open decision 1. With A it is in Rust, on `tokio` with `axum` or `tungstenite`. With B it is in Swift, on Network.framework. The protocol is already fixed by the plugin, and the stub agent tests it.
-3. **Parent-page text (FU-5).** The reader leaves it out today. FU-5 wants it kept in a separate section of the model.
-   - Recommended: keep it as its own section in the text model.
-   - In the report, show its changes in a final section, "Parent pages".
-4. **How pushes reach the remote (ST-6).** Pushes run `git push --atomic`, which uses the owner's SSH setup. A Mac without the Xcode Command Line Tools has no working `git`: `/usr/bin/git` only offers to install them, a large download. That makes a poor first push for an owner with no git knowledge (NFR-11).
-   - **A. Bundle `git` in the app (recommended).** It is signed with the app, runs macOS's own `ssh` with the owner's `~/.ssh/config`, and keeps atomic pushes. git is GPL-2.0, so it ships as a separate program with its source offered, as GitHub Desktop does.
-   - **B. Push with libgit2.** libgit2 has no atomic push, so the chunk refs would be pushed first and `main` after; the remote would still never hold a snapshot without its chunks. The `git2` crate's SSH support builds in libssh2 and OpenSSL, and does not read `~/.ssh/config`.
-   - **C. Require the Command Line Tools,** and explain them during remote setup.
+1. **The engine is a helper process.** The app bundles the `bookworm` binary and starts it as a long-running engine. It talks to the SwiftUI menu over JSON lines on standard input and output.
+   - The engine runs the link server, the schedule, storage and snapshots.
+   - A converter crash cannot take the menu down. The app and the command line (AG-7) share one engine. Building needs no foreign-function step.
+   - So the link server is written in Rust, on `tokio` with `axum` or `tungstenite`. The plugin fixes its protocol, and the stub agent tests it.
+2. **Parent-page text becomes its own section** of the text model (FU-5). Reports list its changes last, under "Parent pages".
+3. **Pushes use git bundled with the app**, signed with it. Pushes stay atomic and use macOS's `ssh` with the owner's `~/.ssh/config`, and no Xcode Command Line Tools are needed. git is GPL-2.0, so it ships as a separate program with its source offered.
+4. **Project histories keep SHA-1 object IDs.** libgit2's SHA-256 support is still marked unstable, and every git server accepts SHA-1. Restores are checked by SHA-256 either way.
+
+No decisions are open.
 
 ## Milestones
 
@@ -179,8 +173,8 @@ Everything in "Where things stand". On the night of 2026-12-09, four packages we
 
 Items marked "library done" have their building blocks; what remains is wiring them into the engine.
 
-1. **The engine** (per open decision 1), with:
-   - the link server: port choice, link file, secret and origin check;
+1. **The engine**, a helper process, with:
+   - the link server, in Rust: port choice, link file, secret and origin check;
    - the plugin's status and version warnings (PL-6 to PL-8).
 2. **Projects:**
    - created from a folder or from an `.indb` book, several at once (PR-1, PR-3, PR-9);
@@ -191,7 +185,7 @@ Items marked "library done" have their building blocks; what remains is wiring t
    - each snapshot is a commit (ST-2): library done, except normalized IDML parts;
    - binaries are stored as chunks, never as whole blobs (ST-3, ST-4): library done;
    - late text revisions sit beside their snapshot (ST-5): library done;
-   - pushes are atomic, over SSH (ST-6): library done, transport per open decision 4;
+   - pushes are atomic, over SSH (ST-6): library done; pushes go through the bundled git;
    - remote paths are namespaced (ST-7);
    - nothing is ever rewritten (ST-9): library done.
 4. **Snapshots:**
@@ -228,11 +222,13 @@ Items marked "library done" have their building blocks; what remains is wiring t
 - **Diff refinements, from what S4 finds:**
   - sentences in the report (DF-3);
   - moves of edited passages (DF-12);
-  - limiting a report to chosen chapters (RP-4).
+  - limiting a report to chosen chapters (RP-4);
+  - parent-page text as its own section, listed last in reports (FU-5).
 - **The `bookworm` command:** snapshot, compare, restore and status (AG-7).
 - **Packaging:**
   - the signed disk image (AG-6);
   - the plugin bundled as a `.ccx` (PL-1);
+  - git, bundled and signed with the app (ST-6);
   - converter releases for macOS and Linux (CV-10).
 
 ## Known gaps
@@ -241,7 +237,7 @@ Check each of these against the corpus.
 
 **Text and diff**
 
-- **Parent-page text** is left out (FU-5; open decision 3).
+- **Parent-page text** is left out for now. It is to become its own section (FU-5).
 - **Hidden layers.** Text on hidden layers is read like any other text.
 - **Conditional text.** `indd-utils` does not convert it yet, so the converter's text can differ from the plugin's where a condition is hidden. The IDML reader skips `HiddenText` elements, where IDML keeps the text of hidden conditions. This is untested on real files.
 - **Generated text** of cross-references and other automatic text is untested.

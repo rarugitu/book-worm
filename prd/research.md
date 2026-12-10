@@ -44,6 +44,10 @@ Requirements Q&A, 2026-12-09.
 | 25 | Book languages | Polish and English |
 | 26 | Plugin–agent link (follow-up) | WebSocket on `127.0.0.1`, with plain HTTP on the same port as a fallback |
 | 27 | App identifier (preparing to code) | `dev.pieszy.bookworm` for the agent's bundle ID, the UXP plugin ID, the Keychain service and the launch agent |
+| 28 | Agent and Rust core (2026-12-10, after the first night of coding) | A helper process: the app bundles the `bookworm` binary and runs it as a long-lived engine, over JSON lines on standard input and output. The engine runs the link server, the schedule, storage and snapshots |
+| 29 | Parent-page text (2026-12-10) | Kept as its own section of the text model (FU-5); reports list its changes last, under "Parent pages" |
+| 30 | Push transport (2026-12-10) | git bundled with the app and signed with it, so pushes stay atomic and use the owner's SSH setup without the Xcode Command Line Tools |
+| 31 | Object IDs of project histories (2026-12-10) | SHA-1, libgit2's default; restores are checked by SHA-256 (RS-2) |
 
 Defaults offered during the Q&A and not contested: restore as a copy; linked images tracked by reference only, not stored; v1 diffs as local HTML + JSON; v2 comments only in the web app; linear history.
 

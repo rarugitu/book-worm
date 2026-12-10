@@ -2,7 +2,7 @@
 
 Version history and text diffs for Adobe InDesign books.
 
-**Status:** Draft 0.9 · **Date:** 2026-12-09 · **Covers:** v1, v2, v3 · **Evidence:** [research.md](research.md)
+**Status:** Draft 0.10 · **Date:** 2026-12-10 · **Covers:** v1, v2, v3 · **Evidence:** [research.md](research.md)
 
 ## Contents
 
@@ -470,7 +470,7 @@ BookWorm has five parts: a macOS agent, an InDesign UXP plugin, a shared Rust co
 flowchart TB
     subgraph MAC["Owner's Mac"]
         folders["Project folders<br/>.indd · .indt · .indb<br/>read-only to BookWorm"]
-        agent["BookWorm agent<br/>menu-bar app"]
+        agent["BookWorm agent<br/>menu-bar app + Rust engine"]
         indesign["InDesign 2026 / 2027<br/>+ BookWorm UXP plugin"]
         converter["Converter CLI, built on indd-utils<br/>INDD · INDT · INDB → IDML<br/>no InDesign needed"]
         repos[("Project repositories<br/>app-managed git, one per book")]
@@ -552,7 +552,7 @@ Why this is not "plain git":
 - Binary chunks dedupe across versions and files and hang off their own refs. Binary retention can change later, such as dropping old daily binaries, without rewriting the text history.
 - Any SSH git server can be the v1 remote; BookWorm Server takes over in v2.
 
-Libraries: libgit2 (git2-rs) or the git CLI for transport, since gitoxide had no push support as of 2025; FastCDC for chunking.
+Libraries: libgit2 (git2-rs) for the repositories, and the git CLI, bundled with the agent, for transport: libgit2 cannot push atomically, and gitoxide had no push support as of 2025. FastCDC for chunking. Histories use git's SHA-1 object IDs; restored bytes are checked by SHA-256 (RS-2).
 
 ### 12.4 Text model and diff
 
@@ -645,8 +645,9 @@ The agent never holds IAM tokens, and an authorization code works only once, so 
 
 | Part | Proposal |
 |---|---|
-| Agent UI | Swift and SwiftUI menu-bar app wrapping the Rust core |
+| Agent UI | Swift and SwiftUI menu-bar app; the Rust core runs beside it as a helper process, the `bookworm` engine, over JSON lines on standard input and output |
 | Core, converter, CLI | Rust: indd-utils, libgit2 (git2-rs), FastCDC, ICU4X, quick-xml |
+| Push transport | git, bundled with the agent and signed with it |
 | Plugin | JavaScript UXP plugin, packaged as an unsigned `.ccx` |
 | Agent signing | `codesign` with BookWorm's self-signed code-signing certificate; no notarization |
 | Identifiers | `dev.pieszy.bookworm`: the agent's bundle ID, the plugin's ID and the Keychain service; `dev.pieszy.bookworm.agent` labels the launch agent |
