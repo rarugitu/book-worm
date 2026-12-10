@@ -75,6 +75,14 @@ impl ProjectRepo {
             // Objects and refs reach the disk before the next step starts,
             // so a power cut cannot leave a ref to a missing object (NFR-5).
             config.set_bool("core.fsyncObjectFiles", true)?;
+            // BookWorm decides when a history is packed. The git commands it
+            // runs must not start git's own maintenance, which works in the
+            // background after the command returns and can delete files
+            // while BookWorm reads them. That includes a push received by a
+            // history, as by the S3 tool's local remote.
+            config.set_bool("maintenance.auto", false)?;
+            config.set_i64("gc.auto", 0)?;
+            config.set_bool("receive.autoGc", false)?;
         }
         drop(repo);
         owner_only(path)?;
@@ -332,4 +340,19 @@ fn owner_only(path: &Path) -> Result<()> {
 #[cfg(not(unix))]
 fn owner_only(_path: &Path) -> Result<()> {
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_histories_turn_off_git_maintenance() {
+        let dir = tempfile::TempDir::new().expect("a temporary folder");
+        let history = ProjectRepo::create(dir.path().join("history"), ChunkConfig::default()).expect("a history");
+        let config = history.repo.config().expect("config").snapshot().expect("a snapshot");
+        assert_eq!(config.get_bool("maintenance.auto").ok(), Some(false));
+        assert_eq!(config.get_i64("gc.auto").ok(), Some(0));
+        assert_eq!(config.get_bool("receive.autogc").ok(), Some(false));
+    }
 }

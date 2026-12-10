@@ -13,6 +13,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
@@ -545,14 +546,25 @@ fn git_gc(repo: &Path) -> Result<()> {
 
 /// The total size of the files under `path`.
 fn dir_size(path: &Path) -> Result<u64> {
+    tree_size(path).with_context(|| format!("cannot measure {}", path.display()))
+}
+
+/// The total size of the files under `path`. An entry that disappears
+/// between being listed and being measured counts as nothing: git can
+/// still be removing a lock or temporary file when a command returns.
+fn tree_size(path: &Path) -> std::io::Result<u64> {
     let mut total = 0;
-    for entry in fs::read_dir(path).with_context(|| format!("cannot list {}", path.display()))? {
+    for entry in fs::read_dir(path)? {
         let entry = entry?;
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
-            total += dir_size(&entry.path())?;
-        } else {
-            total += entry.metadata()?.len();
+        let size = match entry.metadata() {
+            Ok(metadata) if metadata.is_dir() => tree_size(&entry.path()),
+            Ok(metadata) => Ok(metadata.len()),
+            Err(e) => Err(e),
+        };
+        match size {
+            Ok(size) => total += size,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
         }
     }
     Ok(total)
@@ -574,7 +586,11 @@ impl WorkDir {
                     .duration_since(UNIX_EPOCH)
                     .map(|d| d.as_nanos())
                     .unwrap_or_default();
-                let name = format!("bookworm-s3-{}-{nanos}", std::process::id());
+                // The count keeps runs in one process apart, as tests in
+                // parallel, even where the clock ticks in microseconds.
+                static RUNS: AtomicUsize = AtomicUsize::new(0);
+                let run = RUNS.fetch_add(1, Ordering::Relaxed);
+                let name = format!("bookworm-s3-{}-{nanos}-{run}", std::process::id());
                 (std::env::temp_dir().join(name), false)
             }
         };
@@ -943,7 +959,7 @@ fn notes_idml(day: usize) -> Vec<u8> {
     let mut paragraphs = vec![
         "Notatki do rozdziału pierwszego".to_string(),
         "Sprawdzić nazwy stacji i godziny przyjazdu pociągów.".to_string(),
-        if day % 2 == 0 {
+        if day.is_multiple_of(2) {
             "Ujednolicić pisownię nazw własnych w całym tekście.".to_string()
         } else {
             "Ujednolicić zapis nazw własnych w całym tekście.".to_string()
