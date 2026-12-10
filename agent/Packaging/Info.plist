@@ -3,6 +3,8 @@
 <!--
   Info.plist for the packaged BookWorm.app (spike S6 builds and signs it
   with the self-signed certificate). SwiftPM builds do not use this file.
+  The engine binary, `bookworm`, goes beside BookWormAgent in
+  Contents/MacOS, where the app finds it as an auxiliary executable.
 -->
 <plist version="1.0">
 <dict>
