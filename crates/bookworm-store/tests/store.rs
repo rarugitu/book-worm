@@ -205,6 +205,59 @@ fn an_unchanged_file_reuses_its_entry() {
 }
 
 #[test]
+fn records_keep_modification_times() {
+    let dir = TempDir::new().expect("temp dir");
+    let repo = new_repo(&dir);
+    let chapter = noise(40_000, 7);
+    let other = noise(40_000, 8);
+    let text = model("converter", &[("u1", &["Ala ma kota."])]);
+
+    let mut first = repo.begin_snapshot(options(0)).expect("a writer");
+    first
+        .add_file(input("chapter", &chapter).with_text(&text).with_modified_ns(1_000))
+        .expect("added");
+    first.add_file(input("other", &other)).expect("added");
+    let first = first.commit().expect("a snapshot").info;
+    assert_eq!(
+        repo.file(&first.id, &id("chapter")).expect("meta").modified_ns,
+        Some(1_000)
+    );
+    assert_eq!(repo.file(&first.id, &id("other")).expect("meta").modified_ns, None);
+
+    // A touched file keeps its bytes and text and takes the new time; a
+    // kept file keeps its record as it was.
+    let mut second = repo.begin_snapshot(options(1)).expect("a writer");
+    second.keep_touched_file(&id("chapter"), 2_000).expect("kept");
+    second.keep_file(&id("other")).expect("kept");
+    assert!(!second.has_changes().expect("a check"));
+    let second = second.commit().expect("a snapshot");
+    assert_eq!(second.stats.chunks_new, 0);
+    assert_eq!(second.stats.files_unchanged, 2);
+    let meta = repo.file(&second.info.id, &id("chapter")).expect("meta");
+    assert_eq!(meta.modified_ns, Some(2_000));
+    assert_eq!(meta.sha256, sha256_hex(&chapter));
+    assert_eq!(repo.text(&second.info.id, &id("chapter")).expect("text"), Some(text));
+    assert_eq!(
+        repo.chunk_list(&first.id, &id("chapter")).expect("chunks"),
+        repo.chunk_list(&second.info.id, &id("chapter")).expect("chunks")
+    );
+    assert_eq!(
+        repo.file(&second.info.id, &id("other")).expect("meta").modified_ns,
+        None
+    );
+
+    // The same time again reuses the record untouched.
+    let mut third = repo.begin_snapshot(options(2)).expect("a writer");
+    third.keep_touched_file(&id("chapter"), 2_000).expect("kept");
+    third.keep_file(&id("other")).expect("kept");
+    let third = third.commit().expect("a snapshot").info;
+    assert_eq!(
+        repo.files(&second.info.id).expect("files"),
+        repo.files(&third.id).expect("files")
+    );
+}
+
+#[test]
 fn no_file_is_stored_as_one_whole_blob() {
     let dir = TempDir::new().expect("temp dir");
     let repo = new_repo(&dir);
