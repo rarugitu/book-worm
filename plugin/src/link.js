@@ -21,6 +21,10 @@ const BACKOFF_MS = [1000, 2000, 5000, 10000, 30000];
 // unstable; this many unstable drops send the plugin to HTTP.
 const SHORT_LIVED_MS = 60000;
 const MAX_SHORT_DROPS = 3;
+// A WebSocket that neither opens nor closes within this time is given up,
+// and the next host is tried. Without it, one stalled attempt would keep
+// the plugin from ever reaching the HTTP fallback.
+const CONNECT_TIMEOUT_MS = 5000;
 
 class Link {
   /**
@@ -64,6 +68,7 @@ class Link {
       this.deps.timers.clearTimeout(this.timer);
       this.timer = null;
     }
+    this.clearConnectTimer();
     if (this.socket) {
       const socket = this.socket;
       this.socket = null;
@@ -108,9 +113,26 @@ class Link {
     let opened = false;
     let welcomedAt = null;
     const send = (message) => socket.send(JSON.stringify(message));
+    this.clearConnectTimer();
+    this.connectTimer = this.deps.timers.setTimeout(() => {
+      this.connectTimer = null;
+      if (opened || this.socket !== socket || this.state === "stopped") {
+        return;
+      }
+      this.log(`WebSocket to ${urls[hostIndex]} did not open within ${CONNECT_TIMEOUT_MS / 1000} s`);
+      // Forget this socket first, so its late close event is ignored.
+      this.socket = null;
+      try {
+        socket.close();
+      } catch (error) {
+        this.log(`closing the stalled WebSocket failed: ${error.message}`);
+      }
+      this.connectSocket(config, hostIndex + 1);
+    }, CONNECT_TIMEOUT_MS);
 
     socket.onopen = () => {
       opened = true;
+      this.clearConnectTimer();
       send(
         protocol.hello({
           secret: config.secret,
@@ -143,6 +165,7 @@ class Link {
       if (this.socket !== socket) {
         return;
       }
+      this.clearConnectTimer();
       this.socket = null;
       if (this.state === "stopped") {
         return;
@@ -313,6 +336,13 @@ class Link {
     }
   }
 
+  clearConnectTimer() {
+    if (this.connectTimer) {
+      this.deps.timers.clearTimeout(this.connectTimer);
+      this.connectTimer = null;
+    }
+  }
+
   retryLater() {
     if (this.state === "stopped") {
       return;
@@ -326,4 +356,4 @@ class Link {
   }
 }
 
-module.exports = { Link, BACKOFF_MS, SHORT_LIVED_MS, MAX_SHORT_DROPS };
+module.exports = { Link, BACKOFF_MS, SHORT_LIVED_MS, MAX_SHORT_DROPS, CONNECT_TIMEOUT_MS };

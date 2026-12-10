@@ -3,7 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { Link, BACKOFF_MS, SHORT_LIVED_MS, MAX_SHORT_DROPS } = require("../src/link");
+const { Link, BACKOFF_MS, SHORT_LIVED_MS, MAX_SHORT_DROPS, CONNECT_TIMEOUT_MS } = require("../src/link");
 const protocol = require("../src/protocol");
 const { FakeSocketFactory, FakeTimers, fakeFetch, settle } = require("./fakes");
 
@@ -27,6 +27,11 @@ function setup({ fetchHandler = () => ({ status: 503 }), handle } = {}) {
     log: (line) => logs.push(line),
   });
   return { link, sockets, timers, calls, logs, advance: (ms) => (clock += ms) };
+}
+
+// The retry delays the link asked for, without its connect timeouts.
+function retryDelays(timers) {
+  return timers.delays.filter((delay) => delay !== CONNECT_TIMEOUT_MS);
 }
 
 function welcome(socket) {
@@ -97,12 +102,48 @@ test("when nothing answers, retries later with growing delays", async () => {
   await settle();
   assert.equal(link.state, "connecting");
   assert.equal(link.mode, "websocket", "the agent is down, not the WebSocket");
-  assert.deepEqual(timers.delays, [BACKOFF_MS[0]]);
+  assert.deepEqual(retryDelays(timers), [BACKOFF_MS[0]]);
   timers.runAll();
   sockets.last().drop();
   sockets.last().drop();
   await settle();
-  assert.deepEqual(timers.delays, [BACKOFF_MS[0], BACKOFF_MS[1]]);
+  assert.deepEqual(retryDelays(timers), [BACKOFF_MS[0], BACKOFF_MS[1]]);
+});
+
+test("a WebSocket that neither opens nor closes is given up, then the next host, then HTTP", async () => {
+  const { link, sockets, timers, calls, logs } = setup({
+    fetchHandler: async (url) => {
+      if (url.endsWith(protocol.PATHS.hello)) {
+        return { status: 200, body: { type: "welcome", id: "w1" } };
+      }
+      link.stop();
+      return { status: 204 };
+    },
+  });
+  link.start();
+  const stalled = sockets.last();
+  assert.equal(stalled.url, "ws://127.0.0.1:47811/v1/link");
+  assert.deepEqual(timers.delays, [CONNECT_TIMEOUT_MS]);
+  timers.runAll();
+  assert.ok(stalled.closed, "the stalled socket was closed");
+  assert.equal(sockets.last().url, "ws://localhost:47811/v1/link");
+  stalled.drop(); // its late close event changes nothing
+  assert.equal(sockets.sockets.length, 2);
+  timers.runAll();
+  for (let i = 0; i < 5; i += 1) {
+    await settle();
+  }
+  assert.equal(link.mode, "http");
+  assert.ok(calls.some((c) => c.url === "http://127.0.0.1:47811/v1/hello"));
+  assert.ok(logs.some((line) => line.includes("did not open")));
+});
+
+test("an opened WebSocket cancels its connect timeout", () => {
+  const { link, sockets, timers } = setup();
+  link.start();
+  welcome(sockets.last());
+  assert.equal(timers.pending.size, 0);
+  assert.equal(link.state, "connected");
 });
 
 test("falls back to HTTP long polling when only HTTP answers", async () => {
