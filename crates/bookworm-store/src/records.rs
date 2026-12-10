@@ -82,6 +82,12 @@ pub struct FileMeta {
     pub size: u64,
     /// SHA-256 of the whole file, in lowercase hex. Restore checks it (RS-2).
     pub sha256: String,
+    /// The file's modification time on the owner's Mac when it was
+    /// captured, in nanoseconds since 1970 (UTC). Change detection compares
+    /// it with the file's time now, so an unchanged file is not read again.
+    /// Absent in records written before it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified_ns: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xmp_document_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

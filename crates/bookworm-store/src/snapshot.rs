@@ -105,6 +105,9 @@ pub struct FileInput<'a> {
     pub xmp_document_id: Option<String>,
     pub xmp_instance_id: Option<String>,
     pub indesign_version: Option<String>,
+    /// The file's modification time, in nanoseconds since 1970 (UTC), for
+    /// change detection at the next snapshot.
+    pub modified_ns: Option<i64>,
 }
 
 impl<'a> FileInput<'a> {
@@ -118,11 +121,17 @@ impl<'a> FileInput<'a> {
             xmp_document_id: None,
             xmp_instance_id: None,
             indesign_version: None,
+            modified_ns: None,
         }
     }
 
     pub fn with_text(mut self, model: &'a TextModel) -> Self {
         self.text = Some(model);
+        self
+    }
+
+    pub fn with_modified_ns(mut self, modified_ns: i64) -> Self {
+        self.modified_ns = Some(modified_ns);
         self
     }
 }
@@ -346,6 +355,7 @@ impl<'r> SnapshotWriter<'r> {
             kind: input.kind,
             size,
             sha256,
+            modified_ns: input.modified_ns,
             xmp_document_id: input
                 .xmp_document_id
                 .or_else(|| old_meta.and_then(|m| m.xmp_document_id.clone())),
@@ -385,18 +395,44 @@ impl<'r> SnapshotWriter<'r> {
     /// Keeps a file exactly as the previous snapshot has it, without its
     /// bytes: for files the agent knows are unchanged.
     pub fn keep_file(&mut self, id: &FileId) -> Result<()> {
+        self.keep(id, None)
+    }
+
+    /// Keeps a file whose content is as the previous snapshot has it but
+    /// whose modification time moved, as after a save without edits. Its
+    /// record takes the new time, so the next change check need not read
+    /// the file again. Bytes and text stay as they were.
+    pub fn keep_touched_file(&mut self, id: &FileId, modified_ns: i64) -> Result<()> {
+        self.keep(id, Some(modified_ns))
+    }
+
+    fn keep(&mut self, id: &FileId, modified_ns: Option<i64>) -> Result<()> {
         let previous = self
             .previous_file(id)?
             .ok_or_else(|| StoreError::NotInPrevious(id.to_string()))?;
         self.check_new(id, &previous.meta.path)?;
         self.note_kept_chunks(&previous)?;
+        let tree = match modified_ns {
+            Some(time) if previous.meta.modified_ns != Some(time) => {
+                let repo = &self.store.repo;
+                let meta = FileMeta {
+                    modified_ns: Some(time),
+                    ..previous.meta.clone()
+                };
+                let base = repo.find_tree(previous.tree)?;
+                let mut builder = repo.treebuilder(Some(&base))?;
+                builder.insert("meta.json", repo.blob(&json_bytes(&meta)?)?, BLOB_MODE)?;
+                builder.write()?
+            }
+            _ => previous.tree,
+        };
         let file = StagedFile {
             tracked: TrackedFile {
                 id: id.clone(),
                 path: previous.meta.path.clone(),
                 kind: previous.meta.kind,
             },
-            tree: previous.tree,
+            tree,
             extractor: extractor_token(previous.meta.extractor.as_ref()),
             change: FileChange {
                 id: id.clone(),
