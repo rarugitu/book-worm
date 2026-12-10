@@ -95,7 +95,22 @@ impl Engine {
         };
         let mut results = Vec::with_capacity(ids.len());
         for id in ids {
-            results.push(self.snapshot_project(&id, &request, source, events)?);
+            // A project removed while the earlier ones ran gets an error
+            // of its own; the others' results stand.
+            let result = self
+                .snapshot_project(&id, &request, source, events)
+                .unwrap_or_else(|error| SnapshotResult {
+                    project: id.clone(),
+                    snapshot: None,
+                    unchanged: false,
+                    files: 0,
+                    changed: 0,
+                    text_pending: 0,
+                    pushed: None,
+                    warnings: Vec::new(),
+                    error: Some(error.message),
+                });
+            results.push(result);
         }
         Ok(SnapshotReply { results })
     }
