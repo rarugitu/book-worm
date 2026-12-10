@@ -134,10 +134,10 @@ impl Parser {
                 }
             }
             b"TextFrame" => {
-                if self.skip_depth == 0 {
-                    if let Some(story) = attr(e, "ParentStory")? {
-                        self.anchored.push(story);
-                    }
+                if self.skip_depth == 0
+                    && let Some(story) = attr(e, "ParentStory")?
+                {
+                    self.anchored.push(story);
                 }
                 Frame::Skip
             }

@@ -1,7 +1,8 @@
 # Builds and tests everything on each push to main or dev and on each
 # pull request. The `ci` job is the status check main's ruleset requires;
-# `macos` adds the Mac-only parts (the Swift agent) and runs the Rust
-# tests on the platform BookWorm ships on.
+# `msrv` checks the code with the oldest Rust the workspace declares;
+# `macos` adds the Mac-only parts (the Swift agent) and runs the Rust tests
+# on the platform BookWorm ships on.
 
 name: CI
 
@@ -49,34 +50,34 @@ jobs:
           node --version
           node --test "plugin/test/*.test.js"
 
-  # One-off: find the oldest Rust that builds the workspace. indd-utils uses
-  # let-chains (Rust 1.88), so the declared 1.85 is too old. Replaced by a
-  # single job at the version found.
-  msrv-probe:
-    name: msrv probe (${{ matrix.rust }})
-    strategy:
-      fail-fast: false
-      matrix:
-        rust: ["1.88", "1.89", "1.90", "1.91", "1.92", "1.93", "1.94", "1.95", "1.96", "1.97", "1.98"]
+  # The oldest Rust the workspace declares, as rust-version in Cargo.toml.
+  # indd-utils sets it: it uses if-let guards, stable from Rust 1.95.
+  msrv:
+    name: msrv
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Rust ${{ matrix.rust }}
-        run: rustup toolchain install ${{ matrix.rust }} --profile minimal --no-self-update
+      - name: Oldest supported Rust
+        run: |
+          rust=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          rustup toolchain install "$rust" --profile minimal --no-self-update
+          echo "MSRV=$rust" >> "$GITHUB_ENV"
       - name: Check
-        run: cargo +${{ matrix.rust }} check --workspace --all-targets --locked
+        run: cargo +"$MSRV" check --workspace --all-targets --locked
 
   macos:
     name: macos (${{ matrix.runner }})
     strategy:
       fail-fast: false
       matrix:
-        # Apple silicon and Intel, as NFR-10 asks. When GitHub is short of
-        # Apple-silicon runners, the Intel leg still builds the agent.
-        runner: [macos-latest, macos-15-intel]
+        # Apple silicon and Intel, as NFR-10 asks. macos-latest (macOS 26)
+        # often waits for a runner until it is cancelled; macos-15 is a
+        # second chance on Apple silicon, and the Intel leg still builds the
+        # agent.
+        runner: [macos-latest, macos-15, macos-15-intel]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:

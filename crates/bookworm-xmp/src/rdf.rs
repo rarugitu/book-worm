@@ -637,10 +637,10 @@ mod tests {
     fn broken_xml_is_an_error() {
         let complete = rdf(r#"<rdf:Description><dc:format>F</dc:format></rdf:Description>"#);
         for cut in 1..complete.len() {
-            if let Some(prefix) = complete.get(..cut) {
-                if !prefix.contains("</rdf:RDF>") {
-                    assert!(all(prefix).is_err(), "accepted a packet cut at {cut}");
-                }
+            if let Some(prefix) = complete.get(..cut)
+                && !prefix.contains("</rdf:RDF>")
+            {
+                assert!(all(prefix).is_err(), "accepted a packet cut at {cut}");
             }
         }
         assert!(all(&rdf("<rdf:Description><dc:format>F</dc:title></rdf:Description>")).is_err());

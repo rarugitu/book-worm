@@ -180,10 +180,10 @@ pub(crate) fn parse(xml: &str) -> Result<Layout, String> {
             b"PathPointType" => {
                 if let Some(open) = frame.as_mut() {
                     let below_frame = names.get(open.depth + 1..).unwrap_or_default();
-                    if below_frame.iter().map(Vec::as_slice).eq(OUTLINE_PATH) {
-                        if let Some(anchor) = attr(&element, "Anchor")?.as_deref().and_then(point) {
-                            open.points.push(open.transform.apply(anchor));
-                        }
+                    if below_frame.iter().map(Vec::as_slice).eq(OUTLINE_PATH)
+                        && let Some(anchor) = attr(&element, "Anchor")?.as_deref().and_then(point)
+                    {
+                        open.points.push(open.transform.apply(anchor));
                     }
                 }
             }

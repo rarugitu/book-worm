@@ -123,14 +123,14 @@ pub fn read_idml(bytes: &[u8], extractor: Extractor) -> Result<TextModel, IdmlEr
         stories: Vec::new(),
     };
     for (id, first_page) in order.entries {
-        if let Some(story) = stories.remove(&id) {
-            if !story.paragraphs.is_empty() {
-                model.stories.push(Story {
-                    id,
-                    first_page,
-                    paragraphs: story.paragraphs,
-                });
-            }
+        if let Some(story) = stories.remove(&id)
+            && !story.paragraphs.is_empty()
+        {
+            model.stories.push(Story {
+                id,
+                first_page,
+                paragraphs: story.paragraphs,
+            });
         }
     }
     Ok(model)

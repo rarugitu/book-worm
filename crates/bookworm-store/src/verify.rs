@@ -95,12 +95,11 @@ impl ProjectRepo {
                 let Some(file_tree) = subtree(&self.repo, &tree, &format!("files/{}", file.id))? else {
                     continue;
                 };
-                if let Some(text) = file_tree.get_name("text") {
-                    if texts.insert(text.id()) {
-                        if let Err(e) = read_text_tree(&self.repo, &self.repo.find_tree(text.id())?) {
-                            report.problems.push(format!("snapshot {id}, file {}: {e}", file.id));
-                        }
-                    }
+                if let Some(text) = file_tree.get_name("text")
+                    && texts.insert(text.id())
+                    && let Err(e) = read_text_tree(&self.repo, &self.repo.find_tree(text.id())?)
+                {
+                    report.problems.push(format!("snapshot {id}, file {}: {e}", file.id));
                 }
                 if rebuild && rebuilt.insert(file_tree.id()) {
                     match self.write_file(&id, &file.id, &mut io::sink()) {

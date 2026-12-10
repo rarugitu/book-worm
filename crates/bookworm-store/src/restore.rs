@@ -28,10 +28,10 @@ impl ProjectRepo {
     /// originals are never overwritten (RS-1). Missing parent folders are
     /// created.
     pub fn restore_file(&self, id: &SnapshotId, file: &FileId, target: &Path) -> Result<RestoredFile> {
-        if let Some(parent) = target.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent).map_err(|e| StoreError::io(parent, e))?;
-            }
+        if let Some(parent) = target.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).map_err(|e| StoreError::io(parent, e))?;
         }
         // create_new checks and creates in one step, so nothing written in
         // between can be overwritten.

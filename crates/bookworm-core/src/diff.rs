@@ -462,10 +462,10 @@ fn match_stories(old: &[Story], new: &[Story]) -> StoryPairs {
     let mut pairs = StoryPairs::default();
     let old_by_id: HashMap<&str, usize> = old.iter().enumerate().map(|(i, s)| (s.id.as_str(), i)).collect();
     for (ni, story) in new.iter().enumerate() {
-        if let Some(&oi) = old_by_id.get(story.id.as_str()) {
-            if pairs.old_matched.insert(oi) {
-                pairs.new_to_old.insert(ni, oi);
-            }
+        if let Some(&oi) = old_by_id.get(story.id.as_str())
+            && pairs.old_matched.insert(oi)
+        {
+            pairs.new_to_old.insert(ni, oi);
         }
     }
 
@@ -1044,10 +1044,10 @@ fn detect_moves(stories: &mut [StoryDiff]) {
     let mut inserted_at: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
     for (si, story) in stories.iter().enumerate() {
         for (ci, change) in story.changes.iter().enumerate() {
-            if let Change::Inserted { text, .. } = change {
-                if word_count(text) >= MOVE_MIN_WORDS {
-                    inserted_at.entry(text.clone()).or_default().push((si, ci));
-                }
+            if let Change::Inserted { text, .. } = change
+                && word_count(text) >= MOVE_MIN_WORDS
+            {
+                inserted_at.entry(text.clone()).or_default().push((si, ci));
             }
         }
     }
@@ -1055,12 +1055,11 @@ fn detect_moves(stories: &mut [StoryDiff]) {
     let mut links = Vec::new();
     for (si, story) in stories.iter().enumerate() {
         for (ci, change) in story.changes.iter().enumerate() {
-            if let Change::Deleted { text, .. } = change {
-                if let Some(targets) = inserted_at.get_mut(text) {
-                    if !targets.is_empty() {
-                        links.push(((si, ci), targets.remove(0)));
-                    }
-                }
+            if let Change::Deleted { text, .. } = change
+                && let Some(targets) = inserted_at.get_mut(text)
+                && !targets.is_empty()
+            {
+                links.push(((si, ci), targets.remove(0)));
             }
         }
     }

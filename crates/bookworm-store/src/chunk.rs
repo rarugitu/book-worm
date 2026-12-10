@@ -77,7 +77,7 @@ impl ChunkConfig {
             ));
         }
         // FastCDC scans two bytes at a time; odd sizes shift its cut points.
-        if self.min % 2 != 0 || self.avg % 2 != 0 || self.max % 2 != 0 {
+        if !self.min.is_multiple_of(2) || !self.avg.is_multiple_of(2) || !self.max.is_multiple_of(2) {
             return bad(format!(
                 "sizes must be even, got {} / {} / {}",
                 self.min, self.avg, self.max

@@ -32,10 +32,10 @@ impl ProjectRepo {
             file: file.to_string(),
             extractor: kind.clone(),
         };
-        if let Some(entry) = file_tree.get_name("text") {
-            if tree_extractor_kind(&self.repo, &self.repo.find_tree(entry.id())?)? == model.extractor.kind {
-                return Err(exists());
-            }
+        if let Some(entry) = file_tree.get_name("text")
+            && tree_extractor_kind(&self.repo, &self.repo.find_tree(entry.id())?)? == model.extractor.kind
+        {
+            return Err(exists());
         }
         let refname = format!("{TEXT_PREFIX}{id}");
         let current = ref_target(&self.repo, &refname)?;
@@ -44,10 +44,10 @@ impl ProjectRepo {
             None => None,
         };
         let path = format!("files/{file}/{kind}");
-        if let Some(tree) = &current_tree {
-            if subtree(&self.repo, tree, &path)?.is_some() {
-                return Err(exists());
-            }
+        if let Some(tree) = &current_tree
+            && subtree(&self.repo, tree, &path)?.is_some()
+        {
+            return Err(exists());
         }
 
         let text = write_text_tree(&self.repo, model)?;

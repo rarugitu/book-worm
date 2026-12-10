@@ -319,13 +319,14 @@ pub fn markdown_segments(segments: &[Segment]) -> String {
     for piece in grouped {
         match piece {
             Piece::Same(mut text) => {
-                if let Some(Piece::Change { old, new, spacing_only }) = pieces.last_mut() {
-                    if starts_solid(&text) && (*spacing_only || ends_solid(old) || ends_solid(new)) {
-                        let cut = text.find(char::is_whitespace).unwrap_or(text.len());
-                        let head: String = text.drain(..cut).collect();
-                        old.push_str(&head);
-                        new.push_str(&head);
-                    }
+                if let Some(Piece::Change { old, new, spacing_only }) = pieces.last_mut()
+                    && starts_solid(&text)
+                    && (*spacing_only || ends_solid(old) || ends_solid(new))
+                {
+                    let cut = text.find(char::is_whitespace).unwrap_or(text.len());
+                    let head: String = text.drain(..cut).collect();
+                    old.push_str(&head);
+                    new.push_str(&head);
                 }
                 if !text.is_empty() {
                     pieces.push(Piece::Same(text));
@@ -336,19 +337,20 @@ pub fn markdown_segments(segments: &[Segment]) -> String {
                 mut new,
                 spacing_only,
             } => {
-                if let Some(Piece::Same(previous)) = pieces.last_mut() {
-                    if ends_solid(previous) && (spacing_only || starts_solid(&old) || starts_solid(&new)) {
-                        let cut = previous
-                            .char_indices()
-                            .rev()
-                            .find(|(_, c)| c.is_whitespace())
-                            .map_or(0, |(i, c)| i + c.len_utf8());
-                        let tail = previous.split_off(cut);
-                        old.insert_str(0, &tail);
-                        new.insert_str(0, &tail);
-                        if previous.is_empty() {
-                            pieces.pop();
-                        }
+                if let Some(Piece::Same(previous)) = pieces.last_mut()
+                    && ends_solid(previous)
+                    && (spacing_only || starts_solid(&old) || starts_solid(&new))
+                {
+                    let cut = previous
+                        .char_indices()
+                        .rev()
+                        .find(|(_, c)| c.is_whitespace())
+                        .map_or(0, |(i, c)| i + c.len_utf8());
+                    let tail = previous.split_off(cut);
+                    old.insert_str(0, &tail);
+                    new.insert_str(0, &tail);
+                    if previous.is_empty() {
+                        pieces.pop();
                     }
                 }
                 match pieces.last_mut() {

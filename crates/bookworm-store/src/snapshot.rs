@@ -685,11 +685,11 @@ impl<'r> SnapshotWriter<'r> {
                 text: Some(TextComparison::PreviousPending),
                 summary: None,
             };
-            if let Some(parent) = &self.parent {
-                if let Some(old) = self.store.text(&parent.id, &file.id)? {
-                    change.text = Some(TextComparison::Compared);
-                    change.summary = Some(text_summary(&old, &empty_like(&old))?);
-                }
+            if let Some(parent) = &self.parent
+                && let Some(old) = self.store.text(&parent.id, &file.id)?
+            {
+                change.text = Some(TextComparison::Compared);
+                change.summary = Some(text_summary(&old, &empty_like(&old))?);
             }
             changes.push(change);
         }

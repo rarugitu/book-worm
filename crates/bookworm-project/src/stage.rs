@@ -334,10 +334,10 @@ fn copy_tree(from: &Path, to: &Path, relative: &str, warnings: &mut Vec<ScanWarn
             warnings.push(warning(&path, WarningKind::OnlineOnly, None));
         } else if file_type.is_dir() {
             copy_tree(&entry.path(), &target, &path, warnings)?;
-        } else if file_type.is_file() {
-            if let Err(error) = fs::copy(entry.path(), &target) {
-                warnings.push(warning(&path, WarningKind::Unreadable, Some(error.to_string())));
-            }
+        } else if file_type.is_file()
+            && let Err(error) = fs::copy(entry.path(), &target)
+        {
+            warnings.push(warning(&path, WarningKind::Unreadable, Some(error.to_string())));
         }
     }
     Ok(())
