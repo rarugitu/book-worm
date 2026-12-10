@@ -118,12 +118,23 @@ The data folder and everything in it is readable by the owner only (NFR-7).
   "nextDue": "2026-12-11T07:00:00Z",
   "textPending": 0,
   "lastError": null,
-  "remote": {"configured": true, "lastPush": "2026-12-10T08:00:04Z", "lastPushOk": true}
+  "settings": { },
+  "remote": {
+    "configured": true,
+    "lastPush": "2026-12-10T08:00:04Z",
+    "lastPushOk": true,
+    "lastPushSucceeded": "2026-12-10T08:00:04Z",
+    "lastPushError": null
+  }
 }
 ```
 
 - `lastSnapshot` and `nextDue` are `null` when there is none. `nextDue` is `null` for a paused project.
+- `settings` is the whole settings object, so the app can edit it and send it back with `projects.update`.
 - `remote` is `null` when no remote is set.
+  - `lastPush` is the time of the last push attempt, and `lastPushOk` is its outcome.
+  - `lastPushSucceeded` is the time of the last push that worked. The app warns when it is more than 24 hours old (ST-6).
+  - `lastPushError` is the last failed push's message.
 
 `SnapshotResult`:
 
@@ -142,7 +153,7 @@ The data folder and everything in it is readable by the owner only (NFR-7).
 ```
 
 - `snapshot` is `null` when nothing changed (`unchanged: true`) or the snapshot failed (`error` set).
-- `pushed` is `null` when no remote is set, and `false` when the push failed. A failed push is retried at the next snapshot. It is not an error: the snapshot is safe locally (ST-6).
+- `pushed` is `null` when no remote is set, and `false` when the push failed. A failed push is retried at the next snapshot, even an unchanged one. It is not an error: the snapshot is safe locally (ST-6). On an unchanged snapshot whose remote is already up to date, `pushed` is `true`.
 
 ## Methods
 
@@ -156,8 +167,8 @@ The data folder and everything in it is readable by the owner only (NFR-7).
 | `snapshot` | `{projects?: [id], label?, note?}` | `{results: [SnapshotResult]}`. Without `projects`, every project that is not paused. Trigger `request` (SN-2) |
 | `snapshots.list` | `{project, limit?}` | `{snapshots: [{id, time, trigger, label, note, files, changed, textPending}]}`, newest first. `limit` defaults to 50 |
 | `labels.set` | `{project, snapshot, label?, note?}` | `{}`. Empty or missing text clears it (SN-8) |
-| `compare` | `{project, old, new, ignorePunctuation?: bool}` | `{markdown: path, json: path, summary}`. `old` and `new` are snapshot IDs; `old` may be `"previous"` and `new` may be `"latest"`. `summary` is the diff's summary, as in `bookworm.diff/1`. Reports go to `<data>/reports/<project-id>/` |
-| `restore` | `{project, snapshot, target, files?: [fileId]}` | `{restored: [{file, path, bytes}]}`. Without `files`, the whole snapshot. `target` must be absolute and either missing or an empty folder (RS-1). Files keep their paths relative to the project folder |
+| `compare` | `{project, old, new, ignorePunctuation?: bool}` | `{markdown: path, json: path, summary}`. `old` and `new` are snapshot IDs; `old` may be `"previous"` and `new` may be `"latest"`. `summary` is the sum of the changed files' summaries, as in `bookworm.diff/1`. Reports go to `<data>/reports/<project-id>/`, named `<old>_<new>.md` and `.json` (with `_no-punctuation` before the extension when punctuation is hidden); the same comparison overwrites them. The JSON is format `bookworm.compare/1`: the totals, then one `bookworm.diff/1` object per changed file |
+| `restore` | `{project, snapshot, target, files?: [fileId]}` | `{restored: [{file, path, bytes}]}`. Without `files`, the whole snapshot. `target` must be absolute and either missing or an empty folder (RS-1), and outside every project folder and the data folder (`refused`). Files keep their paths relative to the project folder. If any file fails, everything already written is removed |
 | `shutdown` | — | `{}`, after which the engine exits as when standard input closes |
 
 ## Events

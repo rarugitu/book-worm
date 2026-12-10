@@ -25,9 +25,11 @@ A server with sign-in, web diffs and review comments is planned for v2.
 | `crates/bookworm-xmp` | Reads the XMP metadata of InDesign files: IDs, dates, version, linked files |
 | `crates/bookworm-project` | Finds a project's files, keeps its settings, detects changes and stages copies |
 | `crates/bookworm-store` | Keeps each project's history: snapshots in git, files as deduplicated chunks, exact restore |
-| `crates/bookworm-cli` | The `bookworm` command |
+| `crates/bookworm-link` | The agent's side of the link to the InDesign plugin |
+| `crates/bookworm-engine` | Projects, snapshots, the daily schedule, compare and restore |
+| `crates/bookworm-cli` | The `bookworm` command, including `bookworm engine`, which the app runs |
 | `plugin/` | The InDesign UXP plugin, in JavaScript |
-| `agent/` | The macOS menu-bar app, in Swift (a skeleton so far) |
+| `agent/` | The macOS menu-bar app, in Swift. It runs `bookworm engine` and shows its state |
 | `prd/` | Requirements, research, the plan and spike results |
 
 ## Building and testing
@@ -57,7 +59,10 @@ bookworm diff old.idml new.idml --ignore-punctuation
 bookworm convert chapter.indd -o chapter.idml # IDML without InDesign
 bookworm info chapter.indd                    # InDesign version, XMP IDs and dates, linked files
 bookworm scan ~/Books/Novel                   # the files a project in this folder would track
+bookworm engine                               # the engine the app runs: JSON lines on stdin and stdout
 ```
+
+`bookworm engine` keeps its data in `~/Library/Application Support/BookWorm` on macOS, or in `--data-dir` or `BOOKWORM_DATA_DIR`. Its protocol is in [prd/engine-protocol.md](prd/engine-protocol.md).
 
 `text` and `diff` read `.idml`, `.indd` and `.indt` files. Book files (`.indb`) are not supported yet. Three more commands run feasibility spikes: `check-converter` (S1), `check-storage` (S3) and `check-diff` (S4). See [prd/spikes/](prd/spikes/).
 

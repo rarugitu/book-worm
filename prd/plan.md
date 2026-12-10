@@ -25,9 +25,12 @@ Spike results are in [spikes/](spikes/).
 | XMP metadata (`bookworm-xmp`) | Done. Covers the document's IDs, the derived-from IDs, dates, the creator tool and InDesign version, the page count and linked files. Reads `.indd`, `.indt` and IDML | FU-7 |
 | Project files (`bookworm-project`) | Done as a library. Covers finding files with exclusions, labelling templates, skipping online-only files, settings, warnings about nested projects, change detection, and stable staged copies with their fonts | PR-2, PR-6, PR-7, FU-2, SN-3, AG-4 |
 | History storage (`bookworm-store`) | Done as a library. Covers snapshot commits laid out as §12.3, FastCDC chunks, crash-safe ref updates, restore checked by SHA-256, late text revisions, labels and notes, and atomic push through `git`. Normalized IDML parts are not stored yet | ST-2 to ST-5, ST-9, SN-5 to SN-8, RS-1 (single files), RS-2, FU-8 |
-| `bookworm` command | Commands `text`, `diff`, `convert`, `info`, `scan`, `check-converter`, `check-diff` and `check-storage` | CV-4, CV-9 |
-| InDesign plugin | Done: the link (WebSocket, with HTTP fallback), export, page map and the snapshot command. Tested with a fake InDesign and a stub agent; not run in InDesign yet | PL-2, PL-3, PL-6, PL-7, PL-8, PL-11 |
-| Agent | A skeleton: a menu-bar app with placeholder actions. It builds and passes its tests on macOS in CI | AG-1 |
+| Link server (`bookworm-link`) | Done. The agent's side of the plugin link in Rust: WebSocket with HTTP fallback, secret, origin check, `link.json`. Tested end to end with the plugin's real client in Node | PL-6, PL-7, §12.5 |
+| Engine library (`bookworm-engine`) | Done. Covers the data folder and its lock, the project list, the snapshot pipeline with a chain of text sources, the daily schedule with catch-up, compare, restore and labels, with the shapes of [engine-protocol.md](engine-protocol.md) | PR-1, PR-4, SN-1, SN-2, AG-5, DF-1, DF-10, RP-1 to RP-3, RS-1 |
+| `bookworm engine` | Done. The helper process the app runs: JSON lines, one snapshot queue, the schedule, the plugin as first text source with the converter behind it. Tested through the real binary, with and without the plugin client | AG-2, AG-3, AG-5, CV-8, PL-4, PL-11 |
+| `bookworm` command | Also `text`, `diff`, `convert`, `info`, `scan`, `check-converter`, `check-diff` and `check-storage` | CV-4, CV-9 |
+| InDesign plugin | Done: the link (WebSocket, with HTTP fallback), export, page map and the snapshot command. Tested with a fake InDesign, the stub agent and the Rust link; not run in InDesign yet | PL-2, PL-3, PL-6, PL-7, PL-8, PL-11 |
+| Agent | The menu-bar app runs the engine as a supervised helper process and shows its books, progress and the plugin. Menu: Snapshot Now (all books or one), Add Book Folder…, Compare Last Two, Quit. It builds and passes its tests on macOS in CI; not run by hand yet | AG-1, AG-2, AG-3 |
 | CI | Linux runs format, lint, tests, the S4 suite and the plugin tests, and checks the code with the oldest supported Rust. macOS runs the Rust tests and the agent's build and tests, on Apple silicon and Intel. GitHub gave no Apple silicon runner all night on 2026-12-09; from 2026-12-10 both legs pass. When the Apple silicon job waits 15 minutes for a runner and is cancelled, the run shows as failed | — |
 
 Nothing yet connects these parts into a running agent. That is the engine, the first item of M2.
@@ -52,14 +55,16 @@ crates/
   bookworm-xmp/       XMP metadata of InDesign files
   bookworm-project/   finding a project's files, settings, change detection, staging
   bookworm-store/     each project's history repository
-  bookworm-cli/       the bookworm command, with the S1, S3 and S4 tools
+  bookworm-link/      the agent's side of the plugin link
+  bookworm-engine/    projects, snapshots, schedule, compare, restore
+  bookworm-cli/       the bookworm command: the engine host, and the S1, S3 and S4 tools
 plugin/
   index.js            the only file that touches UXP and InDesign
   src/                link, protocol, link file, export, page map, request handling
   test/               node --test suites, with InDesign and UXP faked
   tools/              stub agent for S2, and the agent's side of the link in Node
-agent/                SwiftPM package: AgentKit (model and menu) and the app
-prd/                  PRD, research, this plan, spike results
+agent/                SwiftPM package: AgentKit (engine client, supervisor, model) and the app (menu)
+prd/                  PRD, research, this plan, the engine protocol, spike results
 ```
 
 Rust targets edition 2024 and Rust 1.95 or later. `indd-utils` sets that minimum: it uses let-chains and `if let` guards. CI checks the code with 1.95. Unsafe code is forbidden in the workspace. Clippy runs with warnings as errors in CI. `indd-utils` and `sha2` are pinned once, as workspace dependencies.
@@ -130,6 +135,34 @@ Please confirm these, or change them.
 18. **Labels** are a separate ref. Editing a label is not atomic with taking a snapshot.
 19. **git's own maintenance is off** in every history (`maintenance.auto`, `gc.auto` and `receive.autoGc`). git starts it in the background after a push, where it can remove files while BookWorm reads the repository. On macOS, S3's tests failed on files that vanished right after a push, most likely for this reason.
 
+### Engine and app (2026-12-10)
+
+20. **No plugin, no waiting.** A request to the plugin fails at once when none is connected, so the converter takes over. The Node stub queued such requests.
+21. **An HTTP plugin is gone after 5 seconds without an open long poll.** Each reply and event it posts also counts. If InDesign blocks for longer during an export, the request fails and the converter takes over. S2 should check this.
+22. **A second plugin replaces the first.** The old connection stays open and its replies still count, but it gets no new requests.
+23. **The link file is kept on shutdown,** so the secret survives restarts. It carries `writer: "bookworm agent"`, so the stub agent won't overwrite it without `--force`.
+24. **A WebSocket gets 5 seconds to open.** After that the plugin tries the next address, then HTTP. On Intel macOS CI, Node's WebSocket never reported a refused handshake, so the plugin waited forever. UXP might do the same.
+25. **Dates and time zones use `jiff`.** It reads the system's zone and handles daylight saving: a snapshot time that is skipped moves forward, and one that happens twice is taken the first time.
+26. **Catch-up rules.**
+    - More than 5 minutes between two checks of the schedule counts as a gap, such as a sleep.
+    - A project added after a due time does not catch up on it.
+    - A failed scheduled snapshot does not count as done.
+27. **Push state.** `lastPush` is the last attempt and `lastPushOk` its outcome; `lastPushSucceeded` drives the 24-hour warning. An unchanged snapshot still retries a failed push.
+28. **Compare reports.**
+    - The JSON is a new format, `bookworm.compare/1`: totals plus one `bookworm.diff/1` object per changed file.
+    - Converter text made for a comparison (DF-10) is saved as a text revision, so `compare` writes to the history.
+    - Running the same comparison again overwrites its reports.
+29. **Restore** also refuses a target inside the data folder, or one that is a file. If any file fails, everything it wrote is removed.
+30. **Snapshots asked for from InDesign** cover every project whose folder holds the document, paused ones included.
+31. **The plugin's export progress** goes to the log, not to `snapshot.progress`; its stages don't fit that event's list.
+32. **At shutdown**, queued snapshots are dropped and their requests get a `failed` reply. The running snapshot finishes, unless the engine got SIGTERM; the store is crash-safe, so a cut-off snapshot leaves no trace.
+33. **The app.**
+    - The engine owns the plugin link, so the app keeps no link settings.
+    - A wrong `BOOKWORM_ENGINE` shows "engine not found" rather than falling back to the bundled binary, so a developer sees the mistake.
+    - Snapshot Now is greyed out while a snapshot runs.
+    - Quit waits 5 seconds for the engine, then stops it.
+    - Exit code 3 (another engine holds the folder) is retried like any crash, every 30 seconds at most.
+
 ## Settled with the owner, 2026-12-10
 
 These were the open decisions. Each took the recommended option, and the research notes record them as decisions 28 to 31.
@@ -137,7 +170,7 @@ These were the open decisions. Each took the recommended option, and the researc
 1. **The engine is a helper process.** The app bundles the `bookworm` binary and starts it as a long-running engine. It talks to the SwiftUI menu over JSON lines on standard input and output.
    - The engine runs the link server, the schedule, storage and snapshots.
    - A converter crash cannot take the menu down. The app and the command line (AG-7) share one engine. Building needs no foreign-function step.
-   - So the link server is written in Rust, on `tokio` with `axum` or `tungstenite`. The plugin fixes its protocol, and the stub agent tests it.
+   - So the link server is written in Rust, on `tokio` with `hyper` and `tokio-tungstenite`. The plugin fixes its protocol. The contract between app and engine is [engine-protocol.md](engine-protocol.md).
 2. **Parent-page text becomes its own section** of the text model (FU-5). Reports list its changes last, under "Parent pages".
 3. **Pushes use git bundled with the app**, signed with it. Pushes stay atomic and use macOS's `ssh` with the owner's `~/.ssh/config`, and no Xcode Command Line Tools are needed. git is GPL-2.0, so it ships as a separate program with its source offered.
 4. **Project histories keep SHA-1 object IDs.** libgit2's SHA-256 support is still marked unstable, and every git server accepts SHA-1. Restores are checked by SHA-256 either way.
@@ -171,35 +204,35 @@ Everything in "Where things stand". On the night of 2026-12-09, four packages we
 
 ### M2 — v1 alpha and gate G2
 
-Items marked "library done" have their building blocks; what remains is wiring them into the engine.
+Items marked "done" work in the engine; items marked "library done" have their building blocks but aren't wired in yet.
 
 1. **The engine**, a helper process, with:
-   - the link server, in Rust: port choice, link file, secret and origin check;
-   - the plugin's status and version warnings (PL-6 to PL-8).
+   - the link server, in Rust: port choice, link file, secret and origin check: done;
+   - the plugin's status (PL-6, PL-7): done; version warnings (PL-8) still to do.
 2. **Projects:**
-   - created from a folder or from an `.indb` book, several at once (PR-1, PR-3, PR-9);
-   - file discovery and exclusions (PR-2): library done;
-   - skipping cloud files that are online-only (PR-6): library done;
-   - per-project settings (PR-7): library done.
+   - created from a folder (PR-1): done; from an `.indb` book (PR-3) still to do; overlaps warned of (PR-9): done;
+   - file discovery and exclusions (PR-2): done;
+   - skipping cloud files that are online-only (PR-6): done;
+   - per-project settings (PR-7): done in the engine; no preferences window yet.
 3. **Storage.** Each project gets its own repository in the owner's Library folder (ST-1). In it:
-   - each snapshot is a commit (ST-2): library done, except normalized IDML parts;
-   - binaries are stored as chunks, never as whole blobs (ST-3, ST-4): library done;
-   - late text revisions sit beside their snapshot (ST-5): library done;
-   - pushes are atomic, over SSH (ST-6): library done; pushes go through the bundled git;
+   - each snapshot is a commit (ST-2): done, except normalized IDML parts;
+   - binaries are stored as chunks, never as whole blobs (ST-3, ST-4): done;
+   - late text revisions sit beside their snapshot (ST-5): done;
+   - pushes are atomic, over SSH (ST-6): done; bundling git is still to do;
    - remote paths are namespaced (ST-7);
    - nothing is ever rewritten (ST-9): library done.
 4. **Snapshots:**
-   - daily at 08:00, on request, and as a catch-up after missed days (SN-1, SN-2, AG-5); change detection is library done;
-   - each file staged with its Document Fonts folder (SN-3): library done;
+   - daily at 08:00, on request, and as a catch-up after missed days (SN-1, SN-2, AG-5): done, with change detection;
+   - each file staged with its Document Fonts folder (SN-3): done;
    - unsaved changes handled (SN-4);
-   - snapshot records and change summaries (SN-5 to SN-8): library done;
-   - plugin exports when InDesign is idle (PL-4, PL-5);
-   - the converter as a fallback (CV-8);
-   - versions marked "text pending" until text is extracted (FU-8): library done.
-5. **Compare.** Choose versions by snapshot or by date (DF-1). Both sides come from the same extractor (DF-10). The output is Markdown and JSON, and recent reports appear in the menu (RP-1 to RP-5).
-6. **Restore** into a new folder, byte for byte (RS-1, RS-2): per file, library done; whole books and projects still to do.
+   - snapshot records and change summaries (SN-5 to SN-8): done;
+   - plugin exports (PL-4): done; waiting for an idle InDesign (PL-5) still to do;
+   - the converter as a fallback (CV-8): done;
+   - versions marked "text pending" until text is extracted (FU-8): done; retrying them later still to do.
+5. **Compare.** Choose versions by snapshot (done) or by date (DF-1). Both sides come from the same extractor (DF-10): done. The output is Markdown and JSON (done), and recent reports appear in the menu (RP-1 to RP-5).
+6. **Restore** into a new folder, byte for byte (RS-1, RS-2): done for whole snapshots and chosen files; no menu item yet.
 7. **Menu and preferences:**
-   - the menu with its actions (AG-2, AG-3);
+   - the menu with its actions (AG-2, AG-3): Snapshot Now, Add Book Folder…, Compare Last Two and Quit are done; Pause, Restore, recent reports and Preferences are still to do;
    - local and remote sizes (ST-10);
    - start at login (AG-1).
 8. **Never write to the owner's files** (AG-4). Tests check this.
@@ -265,6 +298,15 @@ Check each of these against the corpus.
 - Normalized IDML parts (ST-2) and `.indb` manifests are not stored yet.
 - Files are held in memory whole while they are stored.
 - The store never packs its repository, and git's own maintenance is off (decision 19 in “Decisions taken while coding”). Packing has to be scheduled, for example with the weekly check (ST-8).
+
+**Engine and app**
+
+- None of it has run on a Mac by hand, nor with InDesign. The app's menu code is only compiled and unit-tested in CI.
+- InDesign busy for up to 2 hours (the plugin's wait) is not handled; an export times out after 10 minutes and the converter takes over.
+- The protocol can't cancel a plugin request, so InDesign keeps working on one that timed out.
+- XMP document IDs aren't recorded, so a renamed file is a new file (PR-5).
+- The app has no time limit for `ready`, and keeps the engine's log in memory only (its last 200 lines).
+- Plugin messages other than snapshot requests are only logged.
 
 **Toolchain**
 
