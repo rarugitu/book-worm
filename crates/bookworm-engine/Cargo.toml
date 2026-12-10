@@ -1,0 +1,27 @@
+[package]
+name = "bookworm-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "The BookWorm engine: projects, the snapshot pipeline, the schedule, compare and restore"
+publish = false
+
+[dependencies]
+bookworm-convert = { version = "0.1.0", path = "../bookworm-convert" }
+bookworm-core = { version = "0.1.0", path = "../bookworm-core" }
+bookworm-idml = { version = "0.1.0", path = "../bookworm-idml" }
+bookworm-project = { version = "0.1.0", path = "../bookworm-project" }
+bookworm-store = { version = "0.1.0", path = "../bookworm-store" }
+jiff = { version = "1.1.1", features = ["serde"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+unicode-normalization = "0.1.26"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[lints]
+workspace = true
