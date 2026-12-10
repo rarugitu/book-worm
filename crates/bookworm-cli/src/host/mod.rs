@@ -182,6 +182,9 @@ async fn serve(args: EngineArgs, engine: Arc<Engine>, out: Output, lock: EngineL
     };
     // Subscribed before `ready`, so no connection is missed.
     let link_events = link.as_ref().map(Link::subscribe);
+    // Likewise the signals: a SIGTERM sent as soon as `ready` arrives must
+    // not meet the default action, which kills the engine at once.
+    let signalled = listen_for_signals();
 
     out.event(&engine.ready_event());
     if let Some(error) = link_error {
@@ -218,7 +221,7 @@ async fn serve(args: EngineArgs, engine: Arc<Engine>, out: Output, lock: EngineL
         tasks.push(tokio::spawn(schedule(Arc::clone(&host))));
     }
     host.tasks.lock().unwrap_or_else(|p| p.into_inner()).extend(tasks);
-    tokio::spawn(on_signal(Arc::clone(&host)));
+    tokio::spawn(on_signal(Arc::clone(&host), signalled));
 
     let mut lines = input::start(std::io::stdin());
     loop {
@@ -524,28 +527,39 @@ fn trigger_name(trigger: Trigger) -> &'static str {
     }
 }
 
-/// Stops on SIGTERM or SIGINT, without waiting for a running snapshot.
-async fn on_signal(host: Arc<Host>) {
+/// Starts listening for SIGTERM and SIGINT now. The future ends when one
+/// arrives; it never ends if the signals can't be listened for.
+fn listen_for_signals() -> impl Future<Output = ()> + Send + 'static {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{SignalKind, signal};
-        let (Ok(mut terminate), Ok(mut interrupt)) = (signal(SignalKind::terminate()), signal(SignalKind::interrupt()))
-        else {
-            log("cannot listen for signals");
-            return;
-        };
-        tokio::select! {
-            _ = terminate.recv() => log("terminated"),
-            _ = interrupt.recv() => log("interrupted"),
+        let streams =
+            signal(SignalKind::terminate()).and_then(|terminate| Ok((terminate, signal(SignalKind::interrupt())?)));
+        async move {
+            let Ok((mut terminate, mut interrupt)) = streams else {
+                log("cannot listen for signals");
+                return std::future::pending().await;
+            };
+            tokio::select! {
+                _ = terminate.recv() => log("terminated"),
+                _ = interrupt.recv() => log("interrupted"),
+            }
         }
     }
     #[cfg(not(unix))]
     {
-        if tokio::signal::ctrl_c().await.is_err() {
-            return;
+        async move {
+            if tokio::signal::ctrl_c().await.is_err() {
+                return std::future::pending().await;
+            }
+            log("interrupted");
         }
-        log("interrupted");
     }
+}
+
+/// Stops once a signal arrives, without waiting for a running snapshot.
+async fn on_signal(host: Arc<Host>, signalled: impl Future<Output = ()>) {
+    signalled.await;
     host.stop(false).await;
 }
 
