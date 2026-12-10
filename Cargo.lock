@@ -104,13 +104,18 @@ dependencies = [
  "anyhow",
  "bookworm-convert",
  "bookworm-core",
+ "bookworm-engine",
  "bookworm-idml",
+ "bookworm-link",
  "bookworm-project",
  "bookworm-store",
  "bookworm-xmp",
  "clap",
+ "jiff",
  "serde",
  "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
