@@ -1,8 +1,10 @@
-//! `bookworm`: BookWorm's command line for text extraction, text diffs and
-//! converter checks. The Mac app's agent does the same work through the
-//! library crates; this tool is for development, spikes and scripting.
+//! `bookworm`: BookWorm's command line. `bookworm engine` is the helper
+//! process the Mac app runs (`prd/engine-protocol.md`); the other commands
+//! extract text, compare versions and check the converter, for
+//! development, spikes and scripting.
 
 mod check;
+mod host;
 mod info;
 mod load;
 mod s3;
@@ -31,6 +33,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Run the engine for the Mac app: requests as JSON lines on standard
+    /// input, replies and events on standard output, logs on standard
+    /// error (prd/engine-protocol.md).
+    Engine(host::EngineArgs),
     /// Print a file's canonical text: one paragraph per line, stories in
     /// reading order. Reads .idml, .indd and .indt files.
     Text {
@@ -146,6 +152,7 @@ enum Command {
 
 fn main() -> Result<()> {
     match Cli::parse().command {
+        Command::Engine(args) => host::run(args),
         Command::Text { file, json, pagemap } => {
             let mut loaded = load::load_text(&file)?;
             load::apply_page_map(&mut loaded.model, pagemap.as_deref())?;
