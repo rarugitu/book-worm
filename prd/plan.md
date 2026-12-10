@@ -28,7 +28,7 @@ Spike results are in [spikes/](spikes/).
 | `bookworm` command | Commands `text`, `diff`, `convert`, `info`, `scan`, `check-converter`, `check-diff` and `check-storage` | CV-4, CV-9 |
 | InDesign plugin | Done: the link (WebSocket, with HTTP fallback), export, page map and the snapshot command. Tested with a fake InDesign and a stub agent; not run in InDesign yet | PL-2, PL-3, PL-6, PL-7, PL-8, PL-11 |
 | Agent | A skeleton: a menu-bar app with placeholder actions. It builds and passes its tests on macOS in CI | AG-1 |
-| CI | Linux runs format, lint, tests, the S4 suite and the plugin tests, and checks the code with the oldest supported Rust. macOS runs the Rust tests and the agent's build and tests, on Apple silicon and Intel. On 2026-12-09 GitHub had no Apple silicon runner free for any run, so only Intel ran on macOS | — |
+| CI | Linux runs format, lint, tests, the S4 suite and the plugin tests, and checks the code with the oldest supported Rust. macOS runs the Rust tests and the agent's build and tests, on Apple silicon and Intel. On the night of 2026-12-09, GitHub gave no Apple silicon runner to any run, `macos-15` included, so only Intel ran on macOS. A run whose Apple silicon job waits 15 minutes and is cancelled shows as failed | — |
 
 Nothing yet connects these parts into a running agent. That waits for open decision 1.
 
@@ -51,8 +51,8 @@ crates/
   bookworm-convert/   INDD and INDT to IDML, with indd-utils
   bookworm-xmp/       XMP metadata of InDesign files
   bookworm-project/   finding a project's files, settings, change detection, staging
-  bookworm-store/     each project's history repository; S3 measurements
-  bookworm-cli/       the bookworm command
+  bookworm-store/     each project's history repository
+  bookworm-cli/       the bookworm command, with the S1, S3 and S4 tools
 plugin/
   index.js            the only file that touches UXP and InDesign
   src/                link, protocol, link file, export, page map, request handling
@@ -108,9 +108,9 @@ Please confirm these, or change them.
 12. **Staging.**
     - The staging folder must be empty and must not lie inside the source file's folder, so BookWorm never creates anything among the owner's files.
     - As a result, a document saved directly in the home folder cannot be staged under `~/Library`.
-    - A copy is retried up to 4 times, 2 seconds apart, while InDesign is still writing the file.
+    - A file that changes while it is copied is copied again: 4 attempts, 2 seconds apart. After that it waits for the next snapshot.
     - Fonts that can't be copied become warnings, not errors.
-13. **Remote addresses** must be SSH addresses. An address that starts with `-` is refused, so it can never pass as an option to `git`.
+13. **Remote addresses** in a project's settings must be SSH addresses, as `git@host:path` or `ssh://`. An address or host that starts with `-` is refused, so it can never reach `git` or `ssh` as an option.
 14. **Which XMP packet counts.**
     - In `.indd` and `.indt` files: the XMP that `indd-utils` finds in the file.
     - In IDML: `META-INF/metadata.xml`.
@@ -141,7 +141,7 @@ The recommended option comes first.
      - Swift stays a thin interface.
      - Building needs no foreign-function step.
    - **B. UniFFI bindings.** The Rust core becomes a library inside the app. Calls stay in-process and types are shared, but a crash takes the app down, and every build needs a universal framework.
-2. **Where the link server lives.** This follows from decision 1. With A it is in Rust, on `tokio` with `axum` or `tungstenite`. With B it is in Swift, on Network.framework. The protocol is already fixed by the plugin, and the stub agent tests it.
+2. **Where the link server lives.** This follows from open decision 1. With A it is in Rust, on `tokio` with `axum` or `tungstenite`. With B it is in Swift, on Network.framework. The protocol is already fixed by the plugin, and the stub agent tests it.
 3. **Parent-page text (FU-5).** The reader leaves it out today. FU-5 wants it kept in a separate section of the model.
    - Recommended: keep it as its own section in the text model.
    - In the report, show its changes in a final section, "Parent pages".
@@ -156,7 +156,7 @@ These follow PRD §16. Each line names the requirements it covers.
 
 ### M0 — Foundation (done on `dev`, 2026-12-09)
 
-Everything in "Where things stand". On the evening of 2026-12-09, four packages were built in parallel and merged:
+Everything in "Where things stand". On the night of 2026-12-09, four packages were built in parallel and merged:
 
 - project files;
 - XMP;
@@ -179,7 +179,7 @@ Everything in "Where things stand". On the evening of 2026-12-09, four packages 
 
 Items marked "library done" have their building blocks; what remains is wiring them into the engine.
 
-1. **The engine** (per decision 1), with:
+1. **The engine** (per open decision 1), with:
    - the link server: port choice, link file, secret and origin check;
    - the plugin's status and version warnings (PL-6 to PL-8).
 2. **Projects:**
@@ -191,7 +191,7 @@ Items marked "library done" have their building blocks; what remains is wiring t
    - each snapshot is a commit (ST-2): library done, except normalized IDML parts;
    - binaries are stored as chunks, never as whole blobs (ST-3, ST-4): library done;
    - late text revisions sit beside their snapshot (ST-5): library done;
-   - pushes are atomic, over SSH (ST-6): library done, transport per decision 4;
+   - pushes are atomic, over SSH (ST-6): library done, transport per open decision 4;
    - remote paths are namespaced (ST-7);
    - nothing is ever rewritten (ST-9): library done.
 4. **Snapshots:**
@@ -268,7 +268,7 @@ Check each of these against the corpus.
 
 - Normalized IDML parts (ST-2) and `.indb` manifests are not stored yet.
 - Files are held in memory whole while they are stored.
-- The store never packs its repository, and git's own maintenance is off (decision 19). Packing has to be scheduled, for example with the weekly check (ST-8).
+- The store never packs its repository, and git's own maintenance is off (decision 19 in “Decisions taken while coding”). Packing has to be scheduled, for example with the weekly check (ST-8).
 
 **Toolchain**
 
@@ -277,6 +277,6 @@ Check each of these against the corpus.
 ## Working rules
 
 - **Branches.** `main` changes only by the owner's review: a pull request with the `ci` check. Work in progress goes to `dev`, which the owner squash-merges into `main`.
-- **CI.** The `ci` job, on Linux, is the required check. The `macos` job builds the agent, on Apple silicon and on Intel.
+- **CI.** The `ci` job, on Linux, is the required check. The `msrv` job checks the code with the oldest supported Rust, and the `macos` job builds the agent, on Apple silicon and on Intel.
 - **Private files.** The corpus and spike outputs stay out of git (`corpus/` and `spike-output/`). Reports in `prd/spikes/` quote only public sample files.
 - **Licence.** Apache-2.0 or MIT, at your option, matching `indd-utils`.
